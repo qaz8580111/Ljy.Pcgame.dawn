@@ -1,0 +1,157 @@
+# ================= Unity / 团结引擎通用忽略 =================
+
+# ---------- Unity 自动生成的缓存目录（体积大、机器相关，绝不提交） ----------
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# ---------- IDE / 编辑器 ----------
+.vs/
+.vscode/
+.idea/
+*.csproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# ---------- 构建产物 ----------
+*.apk
+*.aab
+*.unitypackage
+*.app
+*.exe
+
+# ---------- 崩溃报告 / 压测 ----------
+sysinfo.txt
+crashlytics-build.properties
+*.stackdump
+
+# ---------- 运行时日志（Logs/ 目录之外的散落日志） ----------
+*.log
+
+# ---------- 版本合并/备份残留 ----------
+*.orig
+*.orig.meta
+*.tmp
+
+# ---------- Asset Store 导入工具缓存 ----------
+Assets/AssetStoreTools*
+ExportedObj/
+
+# ---------- 操作系统垃圾文件 ----------
+.DS_Store
+.DS_Store?
+Thumbs.db
+ehthumbs.db
+desktop.ini
+
+# ---------- Trae IDE 工作数据（方案/规格草稿，正式文档放 Docs/） ----------
+.trae/
+
+# ---------- 本项目特有的工具目录 ----------
+.codely-cli/
+.codelyignore
+
+# ================= 大型素材与渲染资源留本地 =================
+# 新克隆只包含代码和地图运行骨架；完整画面、武器和角色资源须从本地素材备份补齐。
+Assets/A3DLib/
+screenshots/
+
+# ---- 模型/贴图/音频/视频/字体（Assets 范围）----
+Assets/**/*.fbx
+Assets/**/*.FBX
+Assets/**/*.obj
+Assets/**/*.blend
+Assets/**/*.png
+Assets/**/*.jpg
+Assets/**/*.jpeg
+Assets/**/*.tga
+Assets/**/*.bmp
+Assets/**/*.psd
+Assets/**/*.tif
+Assets/**/*.tiff
+Assets/**/*.exr
+Assets/**/*.hdr
+Assets/**/*.wav
+Assets/**/*.mp3
+Assets/**/*.ogg
+Assets/**/*.mp4
+Assets/**/*.avi
+Assets/**/*.mov
+Assets/**/*.ttf
+Assets/**/*.otf
+Assets/**/*.bin
+Assets/**/*.mtl
+Assets/**/*.scene
+
+# ---- Unity 资产（材质/预制体/场景/动画/控制器）----
+Assets/**/*.mat
+Assets/**/*.prefab
+Assets/**/*.unity
+Assets/**/*.anim
+Assets/**/*.controller
+Assets/**/*.overrideController
+Assets/**/*.mask
+
+# ---- 资源类 .meta 一并忽略；代码/数据类 .meta 保留（保证 GUID 稳定）----
+Assets/**/*.meta
+!Assets/**/*.cs.meta
+!Assets/**/*.asmdef.meta
+!Assets/**/*.shader.meta
+!Assets/**/*.cginc.meta
+!Assets/**/*.hlsl.meta
+!Assets/**/*.compute.meta
+!Assets/**/*.json.meta
+!Assets/**/*.inputactions.meta
+
+# ================= 不忽略（必须提交的核心） =================
+# Assets/            —— 所有脚本、文档、数据 json（2026-12-01 起资源留本地，见上方规则）
+# Packages/          —— manifest.json 依赖清单
+# ProjectSettings/   —— 项目配置（输入系统、图形设置、标签层）
+# Docs/              —— 项目设计与开发文档
+# Packages/packages-lock.json —— 依赖锁版本（保证团队环境一致）
+启动项目.bat
+
+# ================= Trae 工具缓存（剪贴板/上传临时文件，不进仓库） =================
+.codely/
+.uploads/
+
+# ================= 首版运行必需的场景、脚本和地图网格 =================
+!/Assets/Scenes.meta
+!/Assets/Scenes/Boot.unity
+!/Assets/Scenes/Boot.unity.meta
+!/Assets/Stories.meta
+!/Assets/Stories/Dawn.meta
+!/Assets/Stories/Dawn/Maps.meta
+!/Assets/Stories/Dawn/Maps/Dust.meta
+!/Assets/Stories/Dawn/Maps/Dust/Generated.meta
+!/Assets/Stories/Dawn/Maps/Dust/Generated/Meshes.meta
+!/Assets/Stories/Dawn/Maps/Dust/Generated/Meshes/**
+!/Assets/Stories/Dawn/Maps/Dust/Runtime.meta
+!/Assets/Stories/Dawn/Maps/Dust/Scenes.meta
+!/Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity
+!/Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity.meta
+
+# BSP 转换中间数据、地图渲染资产及工作截图留本地。
+/Assets/Stories/Dawn/Maps/Dust/Data/
+/Assets/Stories/Dawn/Maps/Dust/Generated/Materials/
+/Assets/Stories/Dawn/Maps/Dust/Gibs/
+/Assets/Stories/Dawn/Maps/Dust/Lightmaps/
+/Assets/Stories/Dawn/Maps/Dust/Sky/
+/Assets/Stories/Dawn/Maps/Dust/Textures/
+/.screenshots/
+运行调试.bat
