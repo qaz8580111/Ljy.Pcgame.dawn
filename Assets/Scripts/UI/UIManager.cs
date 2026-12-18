@@ -73,6 +73,8 @@ namespace Dawn.UI
         // 运行时辅助
         // ================================================================
         private Canvas _mainCanvas;
+        private Camera _displayFallbackCamera;
+        private Camera[] _activeCameras = new Camera[4];
 
         // ================================================================
         // Unity 生命周期
@@ -86,10 +88,42 @@ namespace Dawn.UI
 
             EnsureUIInfrastructure();
 
+            // 挂在常驻管理器下，不随面板切换或场景卸载销毁。
+            var cameraObject = new GameObject("UI Display Fallback Camera");
+            cameraObject.transform.SetParent(transform, false);
+            _displayFallbackCamera = cameraObject.AddComponent<Camera>();
+            _displayFallbackCamera.targetDisplay = 0;
+            _displayFallbackCamera.clearFlags = CameraClearFlags.SolidColor;
+            _displayFallbackCamera.backgroundColor = new Color(0.04f, 0.05f, 0.07f);
+            _displayFallbackCamera.cullingMask = 0; // 只清屏，不渲染场景，也不参与 Camera.main 复用。
+            _displayFallbackCamera.depth = -100f;
+
             // 事件驱动 UI 层 —— 旁白/对话/选择这些不做 OpenPanel 入口，
             // 纯靠 EventBus 事件驱动显示。如果启动时不创建，剧情事件发出来
             // 没有任何订阅者 → 玩家全程看不到一句话（之前的"选完故事没反应"）。
             EnsureEventOverlays();
+        }
+
+        private void LateUpdate()
+        {
+            // 复用缓冲区，避免每帧获取相机列表时分配数组。
+            int cameraCount = Camera.allCamerasCount;
+            if (cameraCount > _activeCameras.Length)
+                System.Array.Resize(ref _activeCameras, cameraCount);
+            cameraCount = Camera.GetAllCameras(_activeCameras);
+
+            for (int i = 0; i < cameraCount; i++)
+            {
+                var camera = _activeCameras[i];
+                // 输出到纹理或其他 Display 的相机不能接管 Display 1。
+                if (camera != _displayFallbackCamera && camera.targetDisplay == 0 && camera.targetTexture == null)
+                {
+                    _displayFallbackCamera.enabled = false;
+                    return;
+                }
+            }
+
+            _displayFallbackCamera.enabled = true;
         }
 
         private void Update()

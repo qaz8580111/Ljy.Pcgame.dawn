@@ -21,6 +21,7 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 using Dawn.Core;
+using Dawn.Gameplay.FPS;
 
 namespace Dawn.Scene
 {
@@ -45,13 +46,6 @@ namespace Dawn.Scene
         private float _dotTimer;
         private int _dotCount;
         private string _titleBase = "";   // 标题不带点点的基础文案（点点动画直接拼接，避免反复裁剪）
-
-        /// <summary>场景显示名映射（注册表键 → 玩家友好的地图名；未命中直接显示键名）</summary>
-        private static readonly System.Collections.Generic.Dictionary<string, string> SceneNames
-            = new System.Collections.Generic.Dictionary<string, string>
-            {
-                { "Dawn_Dust", "沙漠" },
-            };
 
         private static readonly string[] Tips =
         {
@@ -98,9 +92,8 @@ namespace Dawn.Scene
 
             if (_titleText != null)
             {
-                string map = e != null && !string.IsNullOrEmpty(e.sceneName)
-                    ? (SceneNames.TryGetValue(e.sceneName, out var n) ? n : e.sceneName)
-                    : "";
+                // 按这次实际加载的场景查询，不读房间当前选择，避免切换或回合重建时串名。
+                string map = FpsRoomConfig.GetMapDisplayName(e?.sceneName);
                 _titleBase = string.IsNullOrEmpty(map) ? "加 载 中" : $"正在进入  {map}";
                 _titleText.text = _titleBase;
             }

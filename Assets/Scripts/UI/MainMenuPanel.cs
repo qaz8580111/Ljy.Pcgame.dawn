@@ -15,7 +15,6 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using Dawn.Core;
 using Dawn.Settings;
-using Dawn.Story;
 
 namespace Dawn.UI
 {
@@ -34,8 +33,6 @@ namespace Dawn.UI
         public Text titleText;
         public Text versionText;
 
-        private Camera _menuCamera;
-
         private void Reset()
         {
             layer = PanelLayer.MainMenu;
@@ -47,20 +44,6 @@ namespace Dawn.UI
 
         protected override void OnPanelOpened()
         {
-            if (_menuCamera == null)
-            {
-                // 子物体随面板销毁；不使用 MainCamera 标签，FPS 不会复用它。
-                var cameraObject = new GameObject("Menu Clear Camera");
-                cameraObject.transform.SetParent(transform, false);
-                _menuCamera = cameraObject.AddComponent<Camera>();
-                _menuCamera.targetDisplay = 0; // Display 1
-                _menuCamera.clearFlags = CameraClearFlags.SolidColor;
-                _menuCamera.backgroundColor = new Color(0.04f, 0.05f, 0.07f);
-                _menuCamera.cullingMask = 0; // 只清屏，不渲染场景物体。
-                _menuCamera.depth = -100f;
-            }
-            _menuCamera.enabled = true;
-
             Debug.Log("[MainMenuPanel] OnPanelOpened() 被调用了！Panel GO=" + gameObject.name);
 
             // 【2026-12-06】主菜单必须永远可见鼠标 —— 无条件复位光标仲裁状态，
@@ -115,8 +98,6 @@ namespace Dawn.UI
 
         protected override void OnPanelClosed()
         {
-            if (_menuCamera != null) _menuCamera.enabled = false;
-
             if (btnNewGame != null)      btnNewGame.onClick.RemoveAllListeners();
             if (btnSettings != null)     btnSettings.onClick.RemoveAllListeners();
             if (btnQuit != null)         btnQuit.onClick.RemoveAllListeners();
@@ -264,14 +245,6 @@ namespace Dawn.UI
 
         protected virtual void OnNewGame()
         {
-            var entry = StoryPackageCatalog.FindEntry(GameManager.DawnStoryId);
-            if (entry == null)
-            {
-                Debug.LogError("[MainMenuPanel] 故事清单缺少《曙光》条目");
-                return;
-            }
-
-            FpsRoomPanel.PendingStoryId = entry.storyId;
             UIManager.Instance.OpenPanel<FpsRoomPanel>();
         }
 

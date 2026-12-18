@@ -27,6 +27,7 @@ namespace Dawn.Gameplay.FPS
     {
         /// <summary>NavMesh 是否已烘焙就绪（BOT 据此选寻路/直线降级）</summary>
         public static bool IsReady { get; private set; }
+        internal static bool UsesGoldSrcSpawnProbes { get; private set; }
 
         /// <summary>出生点相对主地面层的高度容差（米）—— 超出即视为箱顶/集装箱顶/上层结构/地下夹层</summary>
         private const float SpawnGroundTolerance = 0.8f;
@@ -37,13 +38,14 @@ namespace Dawn.Gameplay.FPS
         /// 烘焙地图根下全部碰撞体几何。重复调用安全（先清旧面再烘）。
         /// groundY 可选传入：就绪探测锚到主地面层（避免地下 Collider 把 probeY 拉到管道顶）。
         /// </summary>
-        public static void Bake(GameObject mapRoot, float? groundY = null)
+        public static float? Bake(GameObject mapRoot, float? groundY = null, bool useGoldSrcSpawnProbes = false)
         {
+            UsesGoldSrcSpawnProbes = useGoldSrcSpawnProbes;
             IsReady = false;
             if (mapRoot == null)
             {
                 Debug.LogWarning("[MapNavMeshBaker] mapRoot 为空 —— 跳过烘焙，BOT 走直线降级");
-                return;
+                return groundY;
             }
 
             try
@@ -84,16 +86,78 @@ namespace Dawn.Gameplay.FPS
                             hits++;
                 }
                 IsReady = hits >= 3;
+                if (IsReady || useGoldSrcSpawnProbes) BuildIslandData();
+                if (!IsReady && useGoldSrcSpawnProbes && groundY.HasValue && _triIsland != null &&
+                    _mainTriCount >= _totalTriCount * 0.05f)
+                {
+                    // 多层 BSP 的固定探针可能命中屋顶或低层；用原始标记验证同层主岛，不改变出生校验。
+                    var samples = new System.Collections.Generic.List<Vector3>();
+                    foreach (var marker in mapRoot.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (marker.parent == null || marker.parent.name != "GoldSrcSpawns") continue;
+                        if (!UnityEngine.AI.NavMesh.SamplePosition(marker.position, out var sample, 2f, UnityEngine.AI.NavMesh.AllAreas) ||
+                            sample.position.y > marker.position.y + 0.35f || !IsOnMainIsland(sample.position)) continue;
+                        if (samples.Exists(point => (point - sample.position).sqrMagnitude < 1f)) continue;
+                        samples.Add(sample.position);
+                    }
+                    int CountLayer(float y) => samples.FindAll(point => Mathf.Abs(point.y - y) <= SpawnGroundTolerance).Count;
+                    float anchor = groundY.Value;
+                    int count = CountLayer(anchor);
+                    if (count < 3)
+                    {
+                        foreach (var sample in samples)
+                        {
+                            int support = CountLayer(sample.y);
+                            if (support <= count) continue;
+                            anchor = sample.y;
+                            count = support;
+                        }
+                    }
+                    IsReady = count >= 3;
+                    if (IsReady) groundY = anchor;
+                    Debug.Log($"[MapNavMeshBaker] GoldSrc 主岛出生探针: {count}/{samples.Count} 地面锚点={groundY:F3}");
+                }
+#if UNITY_EDITOR
+                #region debug-point goldsrc-navmesh
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dawnBspId") >= 0)
+                {
+                    var triangles = UnityEngine.AI.NavMesh.CalculateTriangulation();
+                    var spawns = System.Array.Find(mapRoot.GetComponentsInChildren<Transform>(true), t => t.name == "GoldSrcSpawns");
+                    Debug.Log($"[DawnNavEvidence] colliders={cols.Length} triangles={triangles.indices.Length / 3} groundY={groundY} layerMask={_surface.layerMask.value}");
+                    if (cols.Length > 0)
+                    {
+                        var bounds = cols[0].bounds;
+                        foreach (var collider in cols) bounds.Encapsulate(collider.bounds);
+                        var center = bounds.center;
+                        center.y = groundY ?? (bounds.min.y + 1f);
+                        foreach (var offset in new[] { Vector3.zero, Vector3.right * bounds.extents.x * 0.5f,
+                                     Vector3.left * bounds.extents.x * 0.5f, Vector3.forward * bounds.extents.z * 0.5f,
+                                     Vector3.back * bounds.extents.z * 0.5f })
+                        {
+                            var point = center + offset;
+                            bool found = UnityEngine.AI.NavMesh.SamplePosition(point, out var sample, 12f, UnityEngine.AI.NavMesh.AllAreas);
+                            Debug.Log($"[DawnNavEvidence] probe={point:F2} found={found} hit={sample.position:F2}");
+                        }
+                    }
+                    if (spawns != null)
+                        foreach (Transform spawn in spawns)
+                        {
+                            bool found = UnityEngine.AI.NavMesh.SamplePosition(spawn.position, out var sample, 2f, UnityEngine.AI.NavMesh.AllAreas);
+                            Debug.Log($"[DawnNavEvidence] spawn={spawn.position:F2} found={found} hit={sample.position:F2}");
+                        }
+                }
+                #endregion
+#endif
                 Debug.Log($"[MapNavMeshBaker] {(IsReady ? "✅ NavMesh 烘焙完成" : "⚠️ 地面层网面不足")} " +
                           $"(probeY={(groundY.HasValue ? "anchor" : "auto")} 命中 {hits}/5) —— BOT 寻路{(IsReady ? "启用" : "降级直线移动")}");
 
-                if (IsReady) BuildIslandData();
             }
             catch (System.Exception ex)
             {
                 Debug.LogError($"[MapNavMeshBaker] 烘焙异常（BOT 将降级直线移动）: {ex.Message}");
                 IsReady = false;
             }
+            return groundY;
         }
 
         /// <summary>

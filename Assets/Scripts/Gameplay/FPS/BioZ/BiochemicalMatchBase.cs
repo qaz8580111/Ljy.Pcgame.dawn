@@ -600,6 +600,19 @@ namespace Dawn.Gameplay.FPS
                         var merc = mercGo.AddComponent<MercAIController>();
                         merc.Setup(this, profile);
                         merc.BotId = $"BOT_{i + 1}";
+#if UNITY_EDITOR
+                        #region debug-point goldsrc-bot-spawn
+                        if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-dawnBspId") >= 0)
+                        {
+                            var agent = mercGo.GetComponent<UnityEngine.AI.NavMeshAgent>();
+                            var route = new UnityEngine.AI.NavMeshPath();
+                            bool onMesh = agent != null && agent.enabled && agent.isOnNavMesh;
+                            bool complete = onMesh && agent.CalculatePath(_mercSpawns[0], route) &&
+                                route.status == UnityEngine.AI.NavMeshPathStatus.PathComplete;
+                            Debug.Log($"[DawnBotEvidence] round={currentRound} bot={merc.BotId} valid={validSpawn:F3} agent={mercGo.transform.position:F3} onMesh={onMesh} complete={complete}");
+                        }
+                        #endregion
+#endif
                         merc.OnMercKilled += OnMercKilled;
                         if (Squad != null) Squad.AssignRole(merc, i);
 

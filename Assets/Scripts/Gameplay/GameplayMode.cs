@@ -8,22 +8,8 @@
  *   （解谜推理 / FPS 射击 / 动作 等），但共用同一套剧情系统
  *   （节点流转 / Flag / 证物 / 结局分支）。
  *
- *   玩法类型与剧情类型的分界线就是本接口：
- *     - 剧情系统（框架层）不关心玩家是"按 E 开门"还是"击杀目标"，
- *       它只消费玩法模块发出的进度信号；
- *     - 每种玩法实现一个 IGameplayMode，负责自己的：
- *       玩家生成方式、输入方案（InputActionMap）、专属 HUD、进出场清理。
- *
- *   与场景生成器（SceneManager.RegisterProceduralScene）相同的自注册模式：
- *     - 各玩法模块用 [RuntimeInitializeOnLoadMethod] 把工厂注册进 Registry；
- *     - 框架层（GameManager/StoryPackageCatalog）只按 ModeId 字符串查找，
- *       不引用任何具体玩法的代码；
- *     - 删除某个玩法模块的代码 = 该玩法的故事自动标记不可用（失败隔离），
- *       其他玩法的故事完全不受影响。
- *
- * 故事声明玩法的方式：
- *   manifest.json 的每条记录加 "gameplayMode": "Adventure" 字段，
- *   缺省/留空 = "Adventure"（现有冒险解谜玩法）。
+ *   当前由 GameManager 直接创建 FPS 玩法；注册表用于编辑器诊断。
+ *   玩法模块负责输入方案、专属 HUD 和进出场清理。
  */
 
 using System;

@@ -29,16 +29,38 @@ namespace Dawn.Gameplay.FPS
         public static readonly MapOption[] Maps =
         {
             new MapOption(DustSceneId, "沙漠"),
+            new MapOption("cf_area13", "13号地区"),
+            new MapOption("cs_assault_1337", "72街仓库"),
+            new MapOption("cs_italy", "意大利小镇"),
         };
+
+        /// <summary>按实际加载的场景 ID 查询显示名；未配置的场景沿用原名。</summary>
+        public static string GetMapDisplayName(string sceneId)
+        {
+            foreach (var map in Maps)
+            {
+                if (map.sceneId == sceneId) return map.name;
+            }
+            return sceneId;
+        }
 
         public static bool IsCompetitiveMode(string mode) => mode == BiochemicalMatchBase.ModeCompetitive;
 
-        /// <summary>现有地图支持全部对战模式。</summary>
+        public static string GoldSrcScenePath(string sceneId)
+            => $"Assets/Stories/Dawn/Maps/GoldSrc/{sceneId}/{sceneId}.unity";
+
+        public static bool IsMapAvailable(string sceneId)
+            => sceneId == DustSceneId || UnityEngine.SceneManagement.SceneUtility.GetBuildIndexByScenePath(GoldSrcScenePath(sceneId)) >= 0;
+
+        /// <summary>仅列出当前构建包含的地图；本地导入的地图不会随源码分发。</summary>
         public static int[] AllowedMapIndices(string mode)
         {
-            var indices = new int[Maps.Length];
-            for (int i = 0; i < indices.Length; i++) indices[i] = i;
-            return indices;
+            var indices = new System.Collections.Generic.List<int>(Maps.Length);
+            for (int i = 0; i < Maps.Length; i++)
+            {
+                if (IsMapAvailable(Maps[i].sceneId)) indices.Add(i);
+            }
+            return indices.ToArray();
         }
 
         public static string[] AllowedMapNames(string mode)
@@ -80,7 +102,7 @@ namespace Dawn.Gameplay.FPS
         {
             get
             {
-                if (MapIndex < 0 || MapIndex >= Maps.Length) return DefaultMapIndex;
+                if (MapIndex < 0 || MapIndex >= Maps.Length || !IsMapAvailable(Maps[MapIndex].sceneId)) return DefaultMapIndex;
                 return MapIndex;
             }
         }

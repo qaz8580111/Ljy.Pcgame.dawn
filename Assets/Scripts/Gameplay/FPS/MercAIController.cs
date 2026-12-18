@@ -1276,6 +1276,15 @@ namespace Dawn.Gameplay.FPS
             var col = GetComponent<CapsuleCollider>();
             if (!BotPerception.JumpPathClear(transform.position, landing, HopArc,
                     col.bounds.extents.x, col.bounds.size.y)) return false;
+            if (MapNavMeshBaker.UsesGoldSrcSpawnProbes)
+            {
+                // 跳过断开的网面会让 Bot 落地后无法返回当前巡逻区域。
+                if (_agent == null || !_agent.enabled || !_agent.isOnNavMesh ||
+                    !UnityEngine.AI.NavMesh.SamplePosition(landing, out var hit, 0.25f, _agent.areaMask)) return false;
+                var path = new UnityEngine.AI.NavMeshPath();
+                if (!_agent.CalculatePath(hit.position, path) || path.status != UnityEngine.AI.NavMeshPathStatus.PathComplete) return false;
+                landing = hit.position;
+            }
             _hopFrom = transform.position;
             _hopTo = landing;
             _hopTime = HopDuration;

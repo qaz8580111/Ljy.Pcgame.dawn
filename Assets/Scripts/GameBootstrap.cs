@@ -38,7 +38,6 @@ namespace Dawn
             CreateUIManager();
             CreateGameManager();
             CreateSceneManager();
-            CreateStoryManager();
 
             OpenMainMenu();
 
@@ -96,20 +95,9 @@ namespace Dawn
             Debug.Log("[Bootstrap] GameManager OK");
         }
 
-        private void CreateStoryManager()
-        {
-            if (Dawn.Story.StoryManager.Instance != null) return;
-            var go = new GameObject("[StoryManager]");
-            go.AddComponent<Dawn.Story.StoryManager>();
-            Debug.Log("[Bootstrap] StoryManager OK");
-        }
-
         private void CreateSceneManager()
         {
-            // SceneManager 的事件订阅（OnSceneLoadRequestEvent → 加载场景）在 Awake 里完成。
-            // 没有实例 = 订阅不存在 = StoryManager 请求切场景时无人响应，
-            // WaitUntil(SceneLoadedSignal) 永久挂起 → 剧情静默停在第一幕（无报错）。
-            // 注册表虽然是静态的（注册日志会正常出现），但加载链路必须有实例。
+            // 场景管理器负责首次进图和回合重建。
             if (Dawn.Scene.SceneManager.Instance != null) return;
             var go = new GameObject("[SceneManager]");
             go.AddComponent<Dawn.Scene.SceneManager>();

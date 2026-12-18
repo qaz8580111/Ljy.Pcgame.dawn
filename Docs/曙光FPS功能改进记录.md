@@ -7,28 +7,15 @@
 
 《曙光》(Dawn) FPS 模式跑通后，用户提出 5 项改进：①玩家会从地图空隙掉出；②子弹打到任何东西都无弹痕反馈；③Tab 仍打开故事线索笔记而非战绩；④缺通用 FPS 小地图；⑤BOT 对战不完整（要开局生成人类→20s 倒计时→随机感染母体→全灭/超时判负，且 BOT 可配置留扩展标识）。
 
-探索结论：**BOT 系统已有大半底子**（`BiochemicalMatchController` 已有 SpawnMercs/RandomizeMother/倒计时/胜负判定），主要缺口是时序（现在是倒计时结束才生成人类）、参数全 `private const` 不可配、胜负缺"僵尸全灭→人类胜"分支。弹痕根因已定位：`FireOnce` 只记录 `IDamageable` 命中，打墙/地面的命中点被 `continue` 丢弃。防掉落：当前主地图构建器 `DawnIndustrialSceneBuilder` 没有任何挡墙（旧 `DawnShipSceneBuilder` 有可移植的 Bounds 挡墙实现）。
+探索结论：**BOT 系统已有大半底子**（`BiochemicalMatchController` 已有 SpawnMercs/RandomizeMother/倒计时/胜负判定），主要缺口是时序（现在是倒计时结束才生成人类）、参数全 `private const` 不可配、胜负缺"僵尸全灭→人类胜"分支。弹痕根因已定位：`FireOnce` 只记录 `IDamageable` 命中，打墙/地面的命中点被 `continue` 丢弃。
 
 约束：Built-in 管线（禁 URP API）、UGUI 纯代码构建（AutoBuildUI 范式）、中文注释、SafeStep 防炸、日志链验收。用户已拍板小地图形态：**俯视正交相机 RenderTexture 实拍 + 只显示自己和队友（僵尸不显示）**。
 
 ## 实施顺序与各项方案
 
-### 第 1 步：防掉落（挡墙 + FallGuard 双保险）
+### 第 1 步：防掉落
 
-Map_v1 是外部导入的工业场景，空隙位置不可知 → 通用兜底，不补洞。
-
-**修改 `Assets/Stories/Dawn/Scripts/DawnIndustrialSceneBuilder.cs`**：
-- `ComputeBounds` 之后新增 `SafeStep("防坠挡墙", ...)`：
-  - 四面隐形挡墙：贴 `bounds` 四边外侧 0.25m，`thickness=0.5`、`height=bounds.size.y+20`（宁高不漏）、`yCenter=(min.y+max.y)/2`。实现手法移植 `DawnShipSceneBuilder.cs` L294-323（改 public static 复用或本地复刻）。只加 BoxCollider，**不加 Renderer**（零渲染开销）。
-  - 接底板：`center=(bounds.center.x, bounds.min.y-5, bounds.center.z)`、`size=(size.x+4, 1, size.z+4)` —— 内部空隙掉落先触板，防无限坠落。
-- 玩家创建后 `AddComponent<FallGuard>()` + `Init(bounds)`。
-
-**新建 `Assets/Scripts/Gameplay/FPS/FallGuard.cs`**（挂玩家 + BOT）：
-- `Init(Bounds b)` 记 `killY`（原 `b.min.y - 2f`；2026-12-05 修正为 `Mathf.Min(groundY - 8f, bounds.min.y - 2f)`，见下），缓存出生点。
-- 每 0.5s：`_cc.isGrounded && y > killY` → 记录 `_lastSafePos`。
-- `Update`：`pos.y < killY` 且（`!grounded` 或站在隐形 `FallFloor` 上）→ **先 `_cc.enabled=false` 再改 transform（CharacterController 铁律）** → 回 `_lastSafePos`（空则回出生点）→ 重开 CC → 清垂直速度 → 0.5s 拉回冷却防复触发。默认不扣血（`fallDamage=0` 字段留配置）。
-- **【2026-12-05 修正：多层级地图误判】** `killY` 改为 `Mathf.Min(groundY - 8f, bounds.min.y - 2f)`，并删除“甲板下方停留 2.5s”规则：运输船货舱在甲板下方约 15m，旧逻辑会把合法货舱当成掉出地图，每 2.5s 拉回甲板 → 再掉下去，表现为周期性上下抖动。现在只对“未接地坠落”或“站在隐形 FallFloor 上”救援。详见《Docs/通用/纠错本.md》E11。
-- `BiochemicalMatchController.SpawnMercs()` 里给每个 BOT 也挂。
+当前检查口径见《地图规范与导入指南.md》§0.4、§0.7；多层地图误救援事故见《纠错本.md》E11。
 
 ### 第 2 步：BOT 对战完善（战绩面板依赖它，先做）
 
@@ -101,7 +88,7 @@ Warmup 保护：Warmup 期间佣兵不可被伤害（`TakeDamage` 屏蔽，Battl
 
 - 战绩面板依赖第 2 步的 `GetScoreboard()` 与击杀归属修正 → 顺序 1→2→3。
 - 小地图队友点依赖 BOT 已生成（第 2 步）。
-- 防掉落的 `bounds` 由 `DawnIndustrialSceneBuilder` 一次计算，挡墙/FallGuard/小地图相机定位多处复用。
+- 小地图复用构建器计算的地图 `bounds` 来确定相机高度。
 - 弹痕独立。
 
 ## 关键文件
@@ -117,13 +104,13 @@ Warmup 保护：Warmup 期间佣兵不可被伤害（`TakeDamage` 屏蔽，Battl
 
 编译零报错后 Play《曙光》，按日志链 + 逐项手测：
 
-1. **防掉落**：把玩家走出地图空隙 → 应被挡墙拦住或掉到接底板/触发拉回出生点附近，`FpsPlayerController` 不死、可继续移动；BOT 不掉出地图。
+1. **防掉落**：见[地图规范与导入指南](地图规范与导入指南.md) §0.4、§0.7。
 2. **弹痕**：对墙/地面/箱子/僵尸各开几枪 → 每次命中点出现旋转随机的弹孔，斜面不穿插；连发 100+ 发无性能卡顿（池覆盖生效）；近战无弹痕。
 3. **Tab**：FPS 模式按住 Tab → 战绩面板（玩家+BOT 的击杀/死亡/存活），松开关闭；ESC 暂停菜单正常；切回故事（非 FPS 模式）Tab 仍是线索笔记。
 4. **小地图**：右上角 200×200 实拍小地图，显示地图轮廓 + 队友点 + 中心自己箭头随视角旋转；**僵尸/枪模不出现在小地图**；退出 FPS 模式 RT 释放无报错。
 5. **BOT**：开局立即见佣兵生成（日志 `佣兵 AI 同伴已就位 ×N`）→ HUD 逐秒倒计时 20 → `母体出现` → 战斗中击杀僵尸 `fps_kill` 计数进战绩；杀光僵尸应判胜（`flag_dawn_win`）；`botProfileId`/`aiCount` 字段存在且可从构建器代码覆盖。
 
-验收底线：对照 `Docs/故事/曙光/地图规范与导入指南.md` 阶段五日志链，`✅ 构建完成 —— 玩家就位=True`、`跳过 ApplySpawnToPlayer` 必须仍在。
+验收底线：对照 `Docs/地图规范与导入指南.md` 阶段五日志链，`✅ 构建完成 —— 玩家就位=True`、`跳过 ApplySpawnToPlayer` 必须仍在。
 
 ---
 

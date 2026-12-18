@@ -3,9 +3,9 @@
  * ------------------------------------------------------
  * 【2026-11】FPS 房间界面（单机版，无联网）
  *
- * 流程：故事选择点《曙光》（gameplayMode=FPS）→ 打开本房间面板 →
- *       下拉选择 地图/模式/赛制/每回合时间/感染倒计时/阵营/是否加BOT/BOT数量/难度 →
- *       点「开始游戏」→ 写入 FpsRoomConfig → GameManager.StartGame(storyId)
+ * 流程：主菜单「开始新游戏」→ 打开本房间面板 →
+ *       下拉选择 地图/模式/赛制/每回合时间/感染倒计时/阵营/是否加BOT/BOT数量/难度，写入 FpsRoomConfig →
+ *       点「开始游戏」→ 校正地图配置 → GameManager.StartGame()
  *
  * 全部为下拉选择：点“值”按钮弹出选项列表，选中即生效。
  * 纯代码构建 UGUI（LegacyRuntime.ttf），零预制体依赖。
@@ -23,9 +23,6 @@ namespace Dawn.UI
 {
     public class FpsRoomPanel : UIPanel
     {
-        /// <summary>由故事选择面板写入 —— 本次要开始的故事 id（FPS 故事）</summary>
-        public static string PendingStoryId;
-
         private bool _built;
         private Button _startBtn;
         private readonly List<Action> _refreshers = new List<Action>();
@@ -266,12 +263,6 @@ namespace Dawn.UI
 
         private void OnStartClicked()
         {
-            if (PendingStoryId != GameManager.DawnStoryId)
-            {
-                Debug.LogError("[FpsRoom] 缺少有效的《曙光》条目，无法开始");
-                return;
-            }
-
             ClosePopup();
             FpsRoomConfig.NormalizeMapSelectionForMode();   // 兜底：防止静态字段被外部改出非法组合
             Debug.Log($"[FpsRoom] 开始游戏 —— 地图={FpsRoomConfig.CurrentMap.name} 模式={FpsRoomConfig.CurrentMode} " +
@@ -281,7 +272,7 @@ namespace Dawn.UI
                       $"阵营={(FpsRoomConfig.FactionRandom ? "随机" : "人类")}");
 
             UIManager.Instance.ClearAll();
-            GameManager.Instance.StartGame(PendingStoryId);
+            GameManager.Instance.StartGame();
         }
 
         private static string[] MapNames()

@@ -62,6 +62,7 @@ namespace Dawn.Gameplay.FPS
 		private static readonly float[] ZoomMuls = new float[3] { 1f, 2.5f, 5f };
 
 		private Vector3 _verticalVelocity;
+		private BspLadderVolume _activeLadder;
 
 		private Vector3 _externalImpulse;
 
@@ -1167,7 +1168,9 @@ namespace Dawn.Gameplay.FPS
 			{
 				vector3 = Vector3.zero;
 			}
-			bool flag = _cc.isGrounded && _verticalVelocity.y <= 0.01f;
+			UpdateLadder(vector, forward);
+			bool climbing = _activeLadder != null;
+			bool flag = !climbing && _cc.isGrounded && _verticalVelocity.y <= 0.01f;
 			if (flag)
 			{
 				if (_glidingNow && _prog != null && _prog.HasGlideLanding)
@@ -1194,7 +1197,18 @@ namespace Dawn.Gameplay.FPS
 			float skillGrowth = _prog != null ? _prog.SkillLevelScale() - 1f : 0f;
 			bool flag2 = false;
 			float num4 = ((_prog != null) ? _prog.GetJumpHeightMul() : 1f);
-			if (input.JumpPressed && flag)
+			if (climbing)
+			{
+				_verticalVelocity = Vector3.zero;
+				if (Time.time >= _slimeRootUntil)
+				{
+					// At the top keep moving toward the landing while still using the CC collision path.
+					float stepOntoLanding = vector.y > 0f && _activeLadder.AtTop(_cc) ? 2.5f * vector.y : 0f;
+					vector3 = (Vector3.up * (2.8f * vector.y) - _activeLadder.transform.right * stepOntoLanding
+						+ right * (2f * vector.x)) * num3;
+				}
+			}
+			else if (input.JumpPressed && flag)
 			{
 				_verticalVelocity.y = 5f * num4;
 				flag2 = true;
@@ -1207,9 +1221,9 @@ namespace Dawn.Gameplay.FPS
 				flag2 = true;
 			}
 			// 先施加重力，再限制滑翔降速，使实际下降速度不随帧时长偏离上限。
-			_verticalVelocity.y += -15f * Time.deltaTime;
+			if (!climbing) _verticalVelocity.y += -15f * Time.deltaTime;
 			float glideFallSpeed = Mathf.Lerp(GlideFallSpeed, 0.8f, skillGrowth);
-			bool glideNow = !flag2 && !flag && input.JumpHeld && _verticalVelocity.y <= -glideFallSpeed
+			bool glideNow = !climbing && !flag2 && !flag && input.JumpHeld && _verticalVelocity.y <= -glideFallSpeed
 			                && _prog != null && _prog.HasGlide;
 			_glidingNow = glideNow;
 			if (glideNow)
@@ -1371,6 +1385,24 @@ namespace Dawn.Gameplay.FPS
 				return false;
 			}
 			return true;
+		}
+
+		private void UpdateLadder(Vector2 input, Vector3 forward)
+		{
+			if (_pullActive)
+			{
+				_activeLadder = null;
+				return;
+			}
+			if (_activeLadder != null && _activeLadder.isActiveAndEnabled && _activeLadder.TryClimb(_cc, forward, true, input.y)) return;
+			_activeLadder = null;
+			if (Mathf.Abs(input.y) < 0.1f || Time.time < _slimeRootUntil) return;
+			foreach (var ladder in BspLadderVolume.Active)
+			{
+				if (!ladder.TryClimb(_cc, forward, false, input.y)) continue;
+				_activeLadder = ladder;
+				break;
+			}
 		}
 
 		private static void MoveSplit(CharacterController cc, Vector3 delta)

@@ -46,9 +46,9 @@ namespace Dawn.Stories.Dawn
         /// 回合重建协程 —— 等待 2.5s 让玩家看清回合结果，再重发场景请求（整场景重建）。
         /// 【比分延续】重建前从旧 MatchController 抓比分存入静态暂存 ——
         /// 新场景的 Setup 流程（上面玩家创建步骤）会把暂存注入新实例。
-        /// 沙漠回合结束后仍重建同一张地图。
+        /// 回合重建时沿用本局加载的地图标识。
         /// </summary>
-        private static IEnumerator RoundRebuildEnumerator()
+        private static IEnumerator RoundRebuildEnumerator(string sceneId)
         {
             // 抓旧比分 —— 此时旧场景还没销毁，FindObjectOfType 还能找到
             var old = UnityEngine.Object.FindObjectOfType<BiochemicalMatchBase>();
@@ -63,7 +63,7 @@ namespace Dawn.Stories.Dawn
             // 结果文字由 RoundResultOverlay 接管并覆盖重建过程
             EventBus.Publish(new OnSceneLoadRequestEvent
             {
-                sceneName = FpsRoomConfig.DustSceneId,
+                sceneName = sceneId,
                 suppressLoadingScreen = true
             });
         }
@@ -72,12 +72,20 @@ namespace Dawn.Stories.Dawn
         public static void Register()
         {
             SceneManager.RegisterProceduralScene(FpsRoomConfig.DustSceneId, BuildMapCoroutine);
+            foreach (var map in FpsRoomConfig.Maps)
+            {
+                var id = map.sceneId;
+                if (id == FpsRoomConfig.DustSceneId || !FpsRoomConfig.IsMapAvailable(id)) continue;
+                var path = FpsRoomConfig.GoldSrcScenePath(id);
+                SceneManager.RegisterProceduralScene(id, root => BuildMapCoroutine(root, id, path));
+            }
         }
 
         private static IEnumerator BuildMapCoroutine(GameObject root)
+            => BuildMapCoroutine(root, FpsRoomConfig.DustSceneId, DustScenePath);
+
+        private static IEnumerator BuildMapCoroutine(GameObject root, string sceneId, string additivePath)
         {
-            // 追加加载沙漠的 BSP 转换场景。
-            const string additivePath = DustScenePath;
             // 【2026-12-02 修"第二回合出现空气墙"】Additive 场景加载后根节点被挪进
             // [ProceduralScene] 容器，但 Unity 侧这个场景仍处于"已加载"状态、回合重建时
             // 容器销毁并不会卸载它。再次 LoadSceneAsync 同名场景 → 加载出第二份几何与
@@ -120,6 +128,18 @@ namespace Dawn.Stories.Dawn
                 Debug.LogError("[DawnIndustrialSceneBuilder] ❌ 场景加载后 Scene 无效");
                 yield break;
             }
+            // 读取附加场景独立的天空盒，恢复主场景后只应用到本图的玩家相机。
+            Material mapSkybox = null;
+            if (sceneId != FpsRoomConfig.DustSceneId)
+            {
+                var previousScene = UnityEngineScene.GetActiveScene();
+                if (UnityEngineScene.SetActiveScene(loadedScene))
+                {
+                    mapSkybox = RenderSettings.skybox;
+                    UnityEngineScene.SetActiveScene(previousScene);
+                }
+            }
+
             var roots = loadedScene.GetRootGameObjects();
             if (roots.Length == 0)
             {
@@ -177,7 +197,7 @@ namespace Dawn.Stories.Dawn
             // 时序铁律：全部世界几何碰撞体（含刚建的防坠挡墙）就位之后、
             // 玩家/佣兵出生之前烘焙 —— BOT 出生 Warp 才能贴到网面。
             // 烘焙失败不中断构建（MapNavMeshBaker 内部置 IsReady=false，BOT 降级直线移动）
-            SafeStep("NavMesh 烘焙", () => MapNavMeshBaker.Bake(root, groundY));
+            SafeStep("NavMesh 烘焙", () => groundY = MapNavMeshBaker.Bake(root, groundY, sceneId != FpsRoomConfig.DustSceneId) ?? groundY);
 
             // 【2026-11 卡顿优化】僵尸/母体模型预热 —— 把 Resources.Load（磁盘+贴图上传）
             // 挪到加载阶段，避免"第一只僵尸出生""母体变异"瞬间掉帧
@@ -211,16 +231,54 @@ namespace Dawn.Stories.Dawn
             // 【2026-11 修"出生在物体里/到不了的地方"】佣兵出生点逐个验证：
             // NavMesh 吸附（排除钢架顶/屋顶夹层等"最高面"点位）+ 站立胶囊净空体检，
             // 不合格螺旋搜索最近合法点 —— 保证玩家/佣兵出生在"能进能出"的正常地面
-            for (int i = 0; i < mercSpawns.Length; i++)
-                mercSpawns[i] = MapNavMeshBaker.ValidateSpawnPoint(mercSpawns[i], groundY);
+            // GoldSrc 的原始标记只作为候选，最终位置仍必须通过主岛、贴地和净空校验。
+            float playerYaw = 0f;
+            if (sceneId != FpsRoomConfig.DustSceneId)
+            {
+                var originalSpawns = root.GetComponentsInChildren<Transform>(true);
+                foreach (var marker in originalSpawns)
+                {
+                    if (marker.parent == null || marker.parent.name != "GoldSrcSpawns") continue;
+                    if (!MapNavMeshBaker.TryValidateSpawnPoint(marker.position, groundY, out var valid)) continue;
+                    // 拒绝被重定位到远处的标记；其朝向在新位置不再可信。
+                    var offset = valid - marker.position;
+                    if (offset.x * offset.x + offset.z * offset.z > 2.25f) continue;
+                    mercSpawns[0] = valid;
+                    playerYaw = marker.eulerAngles.y;
+                    break;
+                }
+                for (int i = 0; i < mercSpawns.Length; i++)
+                {
+                    if (!MapNavMeshBaker.TryValidateSpawnPoint(mercSpawns[i], groundY, out var valid))
+                    {
+                        Debug.LogError($"[DawnIndustrialSceneBuilder] {sceneId} 无可用的主连通区出生点，取消生成玩家。");
+                        yield break;
+                    }
+                    mercSpawns[i] = valid;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < mercSpawns.Length; i++)
+                    mercSpawns[i] = MapNavMeshBaker.ValidateSpawnPoint(mercSpawns[i], groundY);
+            }
 
             // 玩家 + MatchController —— 整个构建器最重要的输出，单独防炸
             bool playerCreated = false;
             FpsPlayerController prewarmPlayer = null;
             SafeStep("玩家+MatchController创建", () =>
             {
-                var player = DawnShipSceneBuilder.CreateFpsPlayer(root, mercSpawns[0], 0f, groundY);
+                var player = DawnShipSceneBuilder.CreateFpsPlayer(root, mercSpawns[0], playerYaw, groundY);
                 prewarmPlayer = player;
+                if (mapSkybox != null)
+                {
+                    var view = player.GetComponentInChildren<Camera>(true);
+                    if (view != null)
+                    {
+                        view.clearFlags = CameraClearFlags.Skybox;
+                        view.gameObject.AddComponent<Skybox>().material = mapSkybox;
+                    }
+                }
 
                 // 【2026-11 注入主地面层高度】玩家出生审计用它做"站在屋顶/通风口顶"的兜底纠偏 ——
                 // 出生点统计万一再偏差，控制器仍会把玩家拉回主地面层（保证绝不浮空）
@@ -249,7 +307,7 @@ namespace Dawn.Stories.Dawn
                 // （"回到《曙光》游戏开头"：玩家/BOT/僵尸/比分 HUD 全部重新生成，
                 //   比分 humanRoundWins/zombieRoundWins 挂在 MatchController 新实例上，
                 //   所以新回合创建时要把上回合比分带过去 —— 见下）
-                match.Setup(player, mercSpawns, crateSpawns, bounds, groundY, RoundRebuildEnumerator);
+                match.Setup(player, mercSpawns, crateSpawns, bounds, groundY, () => RoundRebuildEnumerator(sceneId));
 
                 // 【2026-11 房间配置】应用房间界面选的地图/赛制/回合时间/BOT 数量/难度
                 // （必须在 Setup 之后 —— Setup 会从 Settings 写入默认回合数，这里再覆盖）
@@ -297,12 +355,12 @@ namespace Dawn.Stories.Dawn
                 var bootGo = new GameObject("SceneBootstrap");
                 bootGo.transform.SetParent(root.transform, false);
                 var boot = bootGo.AddComponent<SceneBootstrap>();
-                boot.sceneId = FpsRoomConfig.DustSceneId;
+                boot.sceneId = sceneId;
                 boot.InitializeScene();
             });
 
             // 完成标记：SceneManager 据此跳过 ApplySpawnToPlayer（组件方案，不用 tag）
-            var marker = root.AddComponent<DawnBuiltMarker>();
+            root.AddComponent<DawnBuiltMarker>();
 
             Debug.Log($"[DawnIndustrialSceneBuilder] ✅ 构建完成 —— 玩家就位={playerCreated}, " +
                       $"佣兵×{mercSpawns.Length}, 僵尸×{zombieSpawns.Length}, Z箱×{crateSpawns.Length}, " +
