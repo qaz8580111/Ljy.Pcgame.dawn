@@ -11,6 +11,15 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity
     guid: e42f342842ef12948adf82955e9f395c
+  - enabled: 1
+    path: Assets/Stories/Dawn/Maps/GoldSrc/cf_area13/cf_area13.unity
+    guid: f27e080c3aed5754fb753ae5b0a1204c
+  - enabled: 1
+    path: Assets/Stories/Dawn/Maps/GoldSrc/cs_assault_1337/cs_assault_1337.unity
+    guid: aabe96c57ca37164ab2fabe326ff15cc
+  - enabled: 1
+    path: Assets/Stories/Dawn/Maps/GoldSrc/cs_italy/cs_italy.unity
+    guid: 40eb08266d75fc84892fd670ab64d7a0
   m_BuildProfiles: []
   m_configObjects: {}
   m_SlimFeaturesWeixinMiniGame:
