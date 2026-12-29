@@ -1,87 +1,146 @@
-/**
- * SquadCoordinator.cs
- * ------------------------------------------------------
- * 佣兵小队协作中枢（高智商 BOT 改造 P3）—— 挂在 BiochemicalMatchController 同 GO。
- *
- * 三个协作通道（BOT 决策层 10Hz tick 时查询，本类内部 0.5s 节流重算）：
- *   1. 集火指令 FocusTarget —— 选出"对佣兵阵营威胁最大"的僵尸（离玩家最近优先，
- *      同距离比击杀数），佣兵效用分里它获得加成 → ≥60% 火力自然汇聚到一处
- *   2. 角色分配 Roles —— 开局按 守卫30%（贴玩家）/突击50%（标准交战）/
- *      游猎20%（循枪声排查）注入佣兵
- *   3. 集结指令 Regroup —— 存活佣兵 ≤4 时目的地统一改为玩家位置，
- *      防止残兵被母体逐个击破（CF 生化老玩家说的"抱团守点"）
- */
-
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace Dawn.Gameplay.FPS
 {
-    public class SquadCoordinator : MonoBehaviour
-    {
-        public enum Role { Assault, Guardian, Scout }
+	public class SquadCoordinator : MonoBehaviour
+	{
+		public enum Role
+		{
+			Assault,
+			Guardian,
+			Scout
+		}
 
-        private BiochemicalMatchBase _match;
-        private readonly Dictionary<MercAIController, Role> _roles = new Dictionary<MercAIController, Role>();
+		private BiochemicalMatchBase _match;
 
-        public ZombieEnemy FocusTarget { get; private set; }
-        public bool RegroupActive { get; private set; }
-        public Vector3 RegroupPoint { get; private set; }
+		private readonly Dictionary<MercAIController, Role> _roles = new Dictionary<MercAIController, Role>();
 
-        private float _tickTimer;
-        private const float RetickInterval = 0.5f;
+		private bool _wasInfected;
 
-        public void Init(BiochemicalMatchBase match)
-        {
-            _match = match;
-        }
+		private float _tickTimer;
 
-        /// <summary>佣兵注册时分配角色 —— 按注册序号取模，比例 5:3:2（突击:守卫:游猎）</summary>
-        public void AssignRole(MercAIController merc, int serial)
-        {
-            int m = serial % 10;
-            Role r = m < 5 ? Role.Assault : (m < 8 ? Role.Guardian : Role.Scout);
-            _roles[merc] = r;
-        }
+		private const float RetickInterval = 0.5f;
 
-        public Role GetRole(MercAIController merc)
-            => _roles.TryGetValue(merc, out var r) ? r : Role.Assault;
+		public ZombieEnemy FocusTarget { get; private set; }
 
-        public void Unassign(MercAIController merc) => _roles.Remove(merc);
+		public bool RegroupActive { get; private set; }
 
-        private void Update()
-        {
-            _tickTimer -= Time.deltaTime;
-            if (_tickTimer > 0f) return;
-            _tickTimer = RetickInterval;
+		public Vector3 RegroupPoint { get; private set; }
 
-            if (_match == null) return;
-            var zombies = _match.Zombies;
-            var player = FpsPlayerController.Instance;
+		public bool InfectionStarted { get; private set; }
 
-            // 1. 集火目标 —— 离玩家最近的存活僵尸（同距离比击杀数：谁杀得多谁最危险）
-            ZombieEnemy best = null;
-            float bestDist = float.MaxValue;
-            float bestThreat = -1f;
-            for (int i = 0; i < zombies.Count; i++)
-            {
-                var z = zombies[i];
-                if (z == null || z.IsDead) continue;
-                float d = player != null
-                    ? Vector3.Distance(z.transform.position, player.transform.position)
-                    : Vector3.Distance(z.transform.position, transform.position);
-                float threat = z.MercKills * 100f + z.PlayerDamageDealt;   // 造成的总威胁
-                if (d < bestDist - 2f || (Mathf.Abs(d - bestDist) <= 2f && threat > bestThreat))
-                {
-                    bestDist = d; bestThreat = threat; best = z;
-                }
-            }
-            FocusTarget = best;
+		public Vector3 GuardAnchor { get; private set; }
 
-            // 2. 集结 —— 存活佣兵（玩家 + AI）≤4 且玩家活着才有效
-            int alive = _match.AliveMercs;
-            RegroupActive = alive <= 4 && player != null && !player.IsDead;
-            if (RegroupActive) RegroupPoint = player.transform.position;
-        }
-    }
+		public void Init(BiochemicalMatchBase match)
+		{
+			_match = match;
+		}
+
+		public void AssignRole(MercAIController merc, int serial)
+		{
+			int num = serial % 10;
+			Role value = ((num >= 5) ? ((num < 8) ? Role.Guardian : Role.Scout) : Role.Assault);
+			_roles[merc] = value;
+		}
+
+		public Role GetRole(MercAIController merc)
+		{
+			if (!_roles.TryGetValue(merc, out var value))
+			{
+				return Role.Assault;
+			}
+			return value;
+		}
+
+		public void Unassign(MercAIController merc)
+		{
+			_roles.Remove(merc);
+		}
+
+		private void ReshuffleRolesAfterInfection()
+		{
+			List<MercAIController> list = new List<MercAIController>();
+			if (_match != null)
+			{
+				IReadOnlyList<MercAIController> mercs = _match.Mercs;
+				for (int i = 0; i < mercs.Count; i++)
+				{
+					MercAIController mercAIController = mercs[i];
+					if (!(mercAIController == null) && !mercAIController.IsDead)
+					{
+						list.Add(mercAIController);
+					}
+				}
+			}
+			_roles.Clear();
+			for (int num = list.Count - 1; num > 0; num--)
+			{
+				int num2 = Random.Range(0, num + 1);
+				int index = num;
+				List<MercAIController> list2 = list;
+				int index2 = num2;
+				MercAIController mercAIController2 = list[num2];
+				MercAIController mercAIController3 = list[num];
+				MercAIController mercAIController5 = (list[index] = mercAIController2);
+				mercAIController5 = (list2[index2] = mercAIController3);
+			}
+			for (int j = 0; j < list.Count; j++)
+			{
+				int num3 = j % 10;
+				_roles[list[j]] = ((num3 >= 5) ? ((num3 < 8) ? Role.Guardian : Role.Scout) : Role.Assault);
+			}
+		}
+
+		private void Update()
+		{
+			_tickTimer -= Time.deltaTime;
+			if (_tickTimer > 0f)
+			{
+				return;
+			}
+			_tickTimer = 0.5f;
+			if (_match == null)
+			{
+				return;
+			}
+			IReadOnlyList<ZombieEnemy> zombies = _match.Zombies;
+			FpsPlayerController instance = FpsPlayerController.Instance;
+			InfectionStarted = !_match.InWarmup && !_match.IsEnded;
+			if (InfectionStarted && !_wasInfected)
+			{
+				ReshuffleRolesAfterInfection();
+			}
+			_wasInfected = InfectionStarted;
+			if (instance != null && !instance.IsDead)
+			{
+				GuardAnchor = instance.transform.position;
+			}
+			ZombieEnemy focusTarget = null;
+			float num = float.MaxValue;
+			float num2 = -1f;
+			for (int i = 0; i < zombies.Count; i++)
+			{
+				ZombieEnemy zombieEnemy = zombies[i];
+				if (!(zombieEnemy == null) && !zombieEnemy.IsDead)
+				{
+					float num3 = ((instance != null) ? Vector3.Distance(zombieEnemy.transform.position, instance.transform.position) : Vector3.Distance(zombieEnemy.transform.position, base.transform.position));
+					float num4 = (float)zombieEnemy.MercKills * 100f + zombieEnemy.PlayerDamageDealt;
+					if (num3 < num - 2f || (Mathf.Abs(num3 - num) <= 2f && num4 > num2))
+					{
+						num = num3;
+						num2 = num4;
+						focusTarget = zombieEnemy;
+					}
+				}
+			}
+			FocusTarget = focusTarget;
+			int aliveMercs = _match.AliveMercs;
+			RegroupActive = InfectionStarted && aliveMercs <= 4 && instance != null && !instance.IsDead;
+			if (RegroupActive)
+			{
+				RegroupPoint = instance.transform.position;
+			}
+		}
+	}
 }

@@ -1,175 +1,238 @@
-/**
- * FpsRoomConfig.cs
- * ------------------------------------------------------
- * 【2026-11】FPS 房间配置（单机版，无联网）
- *
- * 房间界面（FpsRoomPanel）选择的对局参数，静态暂存；
- * 场景构建器（DawnIndustrialSceneBuilder）在 Setup 之后、StartMatch 之前读到并应用。
- *
- * 扩展方式：
- *   · 新增地图 → Maps 数组加一项 + 注册对应程序化场景构建器
- *   · 新增模式 → Modes 加一项（当前只有生化Z）
- */
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Dawn.Gameplay.FPS
 {
-    public static class FpsRoomConfig
-    {
-        public struct MapOption
-        {
-            public string sceneId;
-            public string name;
+	public static class FpsRoomConfig
+	{
+		public struct MapOption
+		{
+			public string sceneId;
 
-            public MapOption(string id, string n) { sceneId = id; name = n; }
-        }
+			public string name;
 
-        public const string DustSceneId = "Dawn_Dust";
-        private const int DefaultMapIndex = 0;
+			public MapOption(string id, string n)
+			{
+				sceneId = id;
+				name = n;
+			}
+		}
 
-        public static readonly MapOption[] Maps =
-        {
-            new MapOption(DustSceneId, "沙漠"),
-            new MapOption("cf_area13", "13号地区"),
-            new MapOption("cs_assault_1337", "72街仓库"),
-            new MapOption("cs_italy", "意大利小镇"),
-        };
+		public const string DustSceneId = "Dawn_Dust";
 
-        /// <summary>按实际加载的场景 ID 查询显示名；未配置的场景沿用原名。</summary>
-        public static string GetMapDisplayName(string sceneId)
-        {
-            foreach (var map in Maps)
-            {
-                if (map.sceneId == sceneId) return map.name;
-            }
-            return sceneId;
-        }
+		private const int DefaultMapIndex = 0;
 
-        public static bool IsCompetitiveMode(string mode) => mode == BiochemicalMatchBase.ModeCompetitive;
+		public static readonly MapOption[] Maps = new MapOption[4]
+		{
+			new MapOption("Dawn_Dust", "沙漠"),
+			new MapOption("cf_area13", "13号地区"),
+			new MapOption("cs_assault_1337", "72街仓库"),
+			new MapOption("cs_italy", "意大利小镇")
+		};
 
-        public static string GoldSrcScenePath(string sceneId)
-            => $"Assets/Stories/Dawn/Maps/GoldSrc/{sceneId}/{sceneId}.unity";
+		public static readonly string[] Modes = new string[3] { "生化Z", "终结者模式", "竞技模式" };
 
-        public static bool IsMapAvailable(string sceneId)
-            => sceneId == DustSceneId || UnityEngine.SceneManagement.SceneUtility.GetBuildIndexByScenePath(GoldSrcScenePath(sceneId)) >= 0;
+		public static readonly int[] RoundChoices = new int[5] { 7, 9, 11, 13, 17 };
 
-        /// <summary>仅列出当前构建包含的地图；本地导入的地图不会随源码分发。</summary>
-        public static int[] AllowedMapIndices(string mode)
-        {
-            var indices = new System.Collections.Generic.List<int>(Maps.Length);
-            for (int i = 0; i < Maps.Length; i++)
-            {
-                if (IsMapAvailable(Maps[i].sceneId)) indices.Add(i);
-            }
-            return indices.ToArray();
-        }
+		public static readonly float[] BattleChoices = new float[4] { 120f, 180f, 240f, 300f };
 
-        public static string[] AllowedMapNames(string mode)
-        {
-            int[] indices = AllowedMapIndices(mode);
-            var names = new string[indices.Length];
-            for (int i = 0; i < indices.Length; i++) names[i] = Maps[indices[i]].name;
-            return names;
-        }
+		public static readonly float[] WarmupChoices = new float[4] { 10f, 20f, 30f, 45f };
 
-        /// <summary>当前地图在当前模式允许列表中的序号（下拉框显示用）。</summary>
-        public static int CurrentAllowedMapSlot
-        {
-            get
-            {
-                int[] indices = AllowedMapIndices(CurrentMode);
-                int current = CurrentMapIndex;
-                for (int i = 0; i < indices.Length; i++)
-                    if (indices[i] == current) return i;
-                return 0;
-            }
-        }
+		public static readonly int[] BotChoices = new int[6] { 4, 8, 12, 16, 20, 24 };
 
-        /// <summary>下拉框选中“过滤后的序号”时写回全局 MapIndex。</summary>
-        public static void SelectAllowedMap(string mode, int filteredIndex)
-        {
-            int[] indices = AllowedMapIndices(mode);
-            if (indices.Length == 0) { MapIndex = 0; return; }
-            MapIndex = indices[ClampIdx(filteredIndex, indices.Length)];
-        }
+		public static readonly string[] ProfileIds = new string[3] { "dawn_rookie", "default", "dawn_elite" };
 
-        /// <summary>切换模式后把地图选择纠正到该模式允许的范围内。</summary>
-        public static void NormalizeMapSelectionForMode()
-        {
-            MapIndex = CurrentMapIndex;
-        }
+		public static readonly string[] ProfileNames = new string[3] { "简单", "普通", "困难" };
 
-        private static int CurrentMapIndex
-        {
-            get
-            {
-                if (MapIndex < 0 || MapIndex >= Maps.Length || !IsMapAvailable(Maps[MapIndex].sceneId)) return DefaultMapIndex;
-                return MapIndex;
-            }
-        }
+		public static int MapIndex = 0;
 
-        /// <summary>
-        /// 地图选择消费入口 —— StoryManager 发布场景请求前调用：
-        /// 《曙光》FPS 故事的场景名由房间界面选的地图覆盖（故事 json 里只写默认图）。
-        /// 只覆盖 Dawn_* 前缀（= FPS 生化模式专属场景），冒险模式场景名不受影响。
-        /// </summary>
-        public static string ResolveSceneOverride(string configuredScene)
-        {
-            if (string.IsNullOrEmpty(configuredScene) || !configuredScene.StartsWith("Dawn_"))
-                return null;
-            return CurrentMap.sceneId;
-        }
+		public static int ModeIndex = 0;
 
-        /// <summary>可选模式（2026-12-16 新增竞技模式）—— 与 BiochemicalMatchBase 静态工厂对账</summary>
-        public static readonly string[] Modes =
-        {
-            BiochemicalMatchBase.ModeBioZ,
-            BiochemicalMatchBase.ModeTerminator,
-            BiochemicalMatchBase.ModeCompetitive,
-        };
+		public static int RoundIndex = 1;
 
-        /// <summary>赛制：先赢满多少回合夺冠</summary>
-        public static readonly int[] RoundChoices = { 7, 9, 11, 13, 17 };
+		public static int BattleIndex = 1;
 
-        /// <summary>每回合时间（秒）</summary>
-        public static readonly float[] BattleChoices = { 120f, 180f, 240f, 300f };
+		public static int WarmupIndex = 1;
 
-        /// <summary>感染倒计时/热身（秒）</summary>
-        public static readonly float[] WarmupChoices = { 10f, 20f, 30f, 45f };
+		public static int BotIndex = 3;
 
-        /// <summary>BOT 数量档位（不含玩家）</summary>
-        public static readonly int[] BotChoices = { 4, 8, 12, 16, 20, 24 };
+		public static int ProfileIndex = 1;
 
-        /// <summary>难度：id 传给 BotProfile.Get（default 会回落 Veteran）</summary>
-        public static readonly string[] ProfileIds = { "dawn_rookie", "default", "dawn_elite" };
-        public static readonly string[] ProfileNames = { "简单", "普通", "困难" };
+		public static bool AddBots = true;
 
-        // ---- 当前选择（房间界面写入；默认值保持与原体验一致）----
-        public static int MapIndex = DefaultMapIndex;
-        public static int ModeIndex = 0;
-        public static int RoundIndex = 1;    // 9 回合
-        public static int BattleIndex = 1;   // 180 秒
-        public static int WarmupIndex = 1;   // 20 秒
-        public static int BotIndex = 3;      // 16 个
-        public static int ProfileIndex = 1;  // 普通
-        public static bool AddBots = true;
-        public static bool FactionRandom = false;   // false=人类；true=随机（当前仍以人类开局）
+		public static bool FactionRandom = false;
 
-        // ---- 规范化读取 ----
-        public static MapOption CurrentMap => Maps[CurrentMapIndex];
-        public static string CurrentMode => Modes[ClampIdx(ModeIndex, Modes.Length)];
-        public static int Rounds => RoundChoices[ClampIdx(RoundIndex, RoundChoices.Length)];
-        public static float BattleDuration => BattleChoices[ClampIdx(BattleIndex, BattleChoices.Length)];
-        public static float WarmupDuration => WarmupChoices[ClampIdx(WarmupIndex, WarmupChoices.Length)];
-        public static string ProfileId => ProfileIds[ClampIdx(ProfileIndex, ProfileIds.Length)];
-        public static string ProfileName => ProfileNames[ClampIdx(ProfileIndex, ProfileNames.Length)];
-        public static int BotCount => AddBots ? BotChoices[ClampIdx(BotIndex, BotChoices.Length)] : 0;
+		public static int CurrentAllowedMapSlot
+		{
+			get
+			{
+				int[] array = AllowedMapIndices(CurrentMode);
+				int currentMapIndex = CurrentMapIndex;
+				for (int i = 0; i < array.Length; i++)
+				{
+					if (array[i] == currentMapIndex)
+					{
+						return i;
+					}
+				}
+				return 0;
+			}
+		}
 
-        /// <summary>实际 AI 佣兵数（0 = 不添加 BOT，只有玩家）</summary>
-        public static int AiCount => BotCount;
+		private static int CurrentMapIndex
+		{
+			get
+			{
+				if (MapIndex < 0 || MapIndex >= Maps.Length || !IsMapAvailable(Maps[MapIndex].sceneId))
+				{
+					return 0;
+				}
+				return MapIndex;
+			}
+		}
 
-        /// <summary>母体数量：约 BOT 数的 1/8，最多 4；无 BOT 时为 0</summary>
-        public static int MotherCount => AddBots ? UnityEngine.Mathf.Clamp((BotCount + 4) / 8, 1, 4) : 0;
+		public static MapOption CurrentMap => Maps[CurrentMapIndex];
 
-        public static int ClampIdx(int i, int len) => len <= 0 ? 0 : UnityEngine.Mathf.Clamp(i, 0, len - 1);
-    }
+		public static string CurrentMode => Modes[ClampIdx(ModeIndex, Modes.Length)];
+
+		public static int Rounds => RoundChoices[ClampIdx(RoundIndex, RoundChoices.Length)];
+
+		public static float BattleDuration => BattleChoices[ClampIdx(BattleIndex, BattleChoices.Length)];
+
+		public static float WarmupDuration => WarmupChoices[ClampIdx(WarmupIndex, WarmupChoices.Length)];
+
+		public static string ProfileId => ProfileIds[ClampIdx(ProfileIndex, ProfileIds.Length)];
+
+		public static string ProfileName => ProfileNames[ClampIdx(ProfileIndex, ProfileNames.Length)];
+
+		public static int BotCount
+		{
+			get
+			{
+				if (!AddBots)
+				{
+					return 0;
+				}
+				return BotChoices[ClampIdx(BotIndex, BotChoices.Length)];
+			}
+		}
+
+		public static int AiCount
+		{
+			get
+			{
+				if (!AddBots)
+				{
+					return 0;
+				}
+				return Mathf.Max(0, BotCount - 1);
+			}
+		}
+
+		public static int MotherCount
+		{
+			get
+			{
+				if (!AddBots)
+				{
+					return 0;
+				}
+				return Mathf.Clamp((AiCount + 4) / 8, 1, 4);
+			}
+		}
+
+		public static string GetMapDisplayName(string sceneId)
+		{
+			MapOption[] maps = Maps;
+			for (int i = 0; i < maps.Length; i++)
+			{
+				MapOption mapOption = maps[i];
+				if (mapOption.sceneId == sceneId)
+				{
+					return mapOption.name;
+				}
+			}
+			return sceneId;
+		}
+
+		public static bool IsCompetitiveMode(string mode)
+		{
+			return mode == "竞技模式";
+		}
+
+		public static string GoldSrcScenePath(string sceneId)
+		{
+			return "Assets/Stories/Dawn/Maps/GoldSrc/" + sceneId + "/" + sceneId + ".unity";
+		}
+
+		public static bool IsMapAvailable(string sceneId)
+		{
+			if (!(sceneId == "Dawn_Dust"))
+			{
+				return SceneUtility.GetBuildIndexByScenePath(GoldSrcScenePath(sceneId)) >= 0;
+			}
+			return true;
+		}
+
+		public static int[] AllowedMapIndices(string mode)
+		{
+			List<int> list = new List<int>(Maps.Length);
+			for (int i = 0; i < Maps.Length; i++)
+			{
+				if (IsMapAvailable(Maps[i].sceneId))
+				{
+					list.Add(i);
+				}
+			}
+			return list.ToArray();
+		}
+
+		public static string[] AllowedMapNames(string mode)
+		{
+			int[] array = AllowedMapIndices(mode);
+			string[] array2 = new string[array.Length];
+			for (int i = 0; i < array.Length; i++)
+			{
+				array2[i] = Maps[array[i]].name;
+			}
+			return array2;
+		}
+
+		public static void SelectAllowedMap(string mode, int filteredIndex)
+		{
+			int[] array = AllowedMapIndices(mode);
+			if (array.Length == 0)
+			{
+				MapIndex = 0;
+			}
+			else
+			{
+				MapIndex = array[ClampIdx(filteredIndex, array.Length)];
+			}
+		}
+
+		public static void NormalizeMapSelectionForMode()
+		{
+			MapIndex = CurrentMapIndex;
+		}
+
+		public static string ResolveSceneOverride(string configuredScene)
+		{
+			if (string.IsNullOrEmpty(configuredScene) || !configuredScene.StartsWith("Dawn_"))
+			{
+				return null;
+			}
+			return CurrentMap.sceneId;
+		}
+
+		public static int ClampIdx(int i, int len)
+		{
+			if (len > 0)
+			{
+				return Mathf.Clamp(i, 0, len - 1);
+			}
+			return 0;
+		}
+	}
 }

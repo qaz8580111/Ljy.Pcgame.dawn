@@ -1,0 +1,12 @@
+﻿weaponId,displayName,weaponKind,throwKind,viewPrefabResourcePath,animatorControllerPath,avatarPath,gunMeshName,dropModelLength,baseDamage,fireRate,magazineSize,maxReserveAmmo,reloadTime,fireMode,burstCount,isMelee,meleeRange,pelletCount,spreadDeg,ballisticType,bulletSpeed,gravityScale,baseSpread,moveSpread,recoilVertical,recoilHorizontal,recoilRecovery,damageFalloffStart,damageFalloffEnd,minDamageMultiplier,headshotMultiplier,limbMultiplier,penetrationLevel,enableADS,adsFOV,adsTime,adsSpreadMultiplier,adsMoveSpeedPenalty,knockbackType,knockbackForce,airBorneMultiplier,hitStopDuration,hitSlowFactor,hitSlowDuration,cameraShakeDuration,cameraShakeMagnitude
+AK47,AK47,Rifle,Frag,,,,,0,28,10,35,140,2.2,Auto,3,0,2,1,0,Hitscan,100,0,0,0,1.7,0.45,4,0,0,1,2,0.6,1,0,45,0.18,0.5,0.2,Push,2.2,2,0.05,0.8,0.35,0.2,0
+DESERT,DESERT,Pistol,Frag,,,,,0,80,2.5,7,42,1.8,SemiAuto,3,0,2,1,0,Hitscan,100,0,0,0,3.2,0.35,5,0,0,1,2,0.6,1,0,38,0.15,0.35,0.2,Push,2.6,2,0.09,0.7,0.45,0.2,0
+MP5,MP5,Smg,Frag,,,,,0,17,13,30,150,1.9,Auto,3,0,2,1,0,Hitscan,100,0,0,0,1,0.35,5.5,0,0,1,2,0.6,1,0,45,0.16,0.5,0.15,Push,1.4,2,0.04,0.85,0.3,0.2,0
+M3,M3,Shotgun,Frag,,,,,0,24,1.1,7,28,2.4,SemiAuto,3,0,2,8,3.5,Hitscan,100,0,0,0,4,1,3,10,25,0.3,2,0.6,1,0,50,0.2,0.75,0.2,Launch,4.8,2.6,0.16,0.55,0.6,0.2,0
+AWP,AWP,Sniper,Frag,,,,,0,250,0.9,10,30,3.4,SemiAuto,3,0,2,1,0,Hitscan,100,0,0,0,5.5,0.15,2,0,0,1,2,0.6,1,1,24,0.2,0.1,0.3,Launch,3.4,3.2,0.14,0.6,0.7,0.2,0
+M60,M60,Lmg,Frag,,,,,0,20,8,100,200,5.5,Auto,3,0,2,1,0,Hitscan,100,0,0,0,1.9,0.7,2.8,0,0,1,2,0.6,1,0,42,0.25,0.5,0.3,Push,1.9,2,0.05,0.75,0.4,0.2,0
+Knife,Knife,Melee,Frag,,,,,0,40,1.2,0,0,0,SemiAuto,3,1,2,1,0,Hitscan,100,0,0,0,0,0,6,0,0,1,2,0.6,1,0,30,0.2,0.2,0.5,Push,1.5,2,0.06,0.7,0.3,0.2,0
+Throwable_Frag,手雷,Throwable,Frag,,,,,0,0,1,0,0,0,SemiAuto,3,0,2,1,0,Hitscan,100,0,0,0,0,0,6,0,0,1,2,0.6,1,0,30,0.2,0.2,0.5,None,0,1,0,1,0,0.2,0
+Throwable_Flash,闪光弹,Throwable,Flash,,,,,0,0,1,0,0,0,SemiAuto,3,0,2,1,0,Hitscan,100,0,0,0,0,0,6,0,0,1,2,0.6,1,0,30,0.2,0.2,0.5,None,0,1,0,1,0,0.2,0
+Throwable_Smoke,疫苗弹,Throwable,Smoke,,,,,0,0,1,0,0,0,SemiAuto,3,0,2,1,0,Hitscan,100,0,0,0,0,0,6,0,0,1,2,0.6,1,0,30,0.2,0.2,0.5,None,0,1,0,1,0,0.2,0
+Throwable_Molotov,燃烧瓶,Throwable,Molotov,,,,,0,0,1,0,0,0,SemiAuto,3,0,2,1,0,Hitscan,100,0,0,0,0,0,6,0,0,1,2,0.6,1,0,30,0.2,0.2,0.5,None,0,1,0,1,0,0.2,0

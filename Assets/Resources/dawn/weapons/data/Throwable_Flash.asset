@@ -1,0 +1,73 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 141e4bc2f7e4439f8063a2f746f5ac7a, type: 3}
+  m_Name: Throwable_Flash
+  m_EditorClassIdentifier:
+  weaponId: Throwable_Flash
+  displayName: 闪光弹
+  weaponKind: 7
+  throwKind: 1
+  worldPrefab: {fileID: 0}
+  viewPrefab: {fileID: 0}
+  weaponIcon: {fileID: 0}
+  description:
+  viewPrefabResourcePath:
+  animatorControllerPath:
+  avatarPath:
+  gunMeshName:
+  dropModelLength: 0
+  baseDamage: 0
+  fireRate: 1
+  magazineSize: 0
+  maxReserveAmmo: 0
+  reloadTime: 0
+  fireMode: 1
+  burstCount: 3
+  isMelee: 0
+  meleeRange: 2
+  pelletCount: 1
+  spreadDeg: 0
+  ballisticType: 0
+  bulletSpeed: 100
+  gravityScale: 0
+  baseSpread: 0
+  moveSpread: 0
+  recoilVertical: 0
+  recoilHorizontal: 0
+  recoilRecovery: 6
+  damageFalloffStart: 0
+  damageFalloffEnd: 0
+  minDamageMultiplier: 1
+  headshotMultiplier: 2
+  limbMultiplier: 0.6
+  penetrationLevel: 1
+  enableADS: 0
+  adsFOV: 30
+  adsTime: 0.2
+  adsSpreadMultiplier: 0.2
+  adsMoveSpeedPenalty: 0.5
+  knockbackType: 0
+  knockbackForce: 0
+  airBorneMultiplier: 1
+  hitStopDuration: 0
+  hitSlowFactor: 1
+  hitSlowDuration: 0
+  fireSound: {fileID: 0}
+  reloadSound: {fileID: 0}
+  muzzleFlashPrefab: {fileID: 0}
+  hitEffectPrefab: {fileID: 0}
+  cameraShake:
+    duration: 0.2
+    magnitude: 0
+  bulletEffect: {fileID: 0}
+  skillData: {fileID: 0}
+  attachments: []

@@ -1,946 +1,1011 @@
-/**
- * FpsSfx.cs
- * ------------------------------------------------------
- * 《曙光》FPS 模式音效入口 —— 真实枪声复用 + 缺失音效程序化生成
- *
- * 素材策略（与项目现有 MuzzleFxPool / ShellEjectPool / ZombieFx 的"零素材依赖"一致）：
- *   1. 枪械开火/换弹/近战：复用 Dawn 武器包自带的真实 WAV
- *      （AK47 / DESERT 两套素材；MP5/M3/AWP/M60 用同一素材做音高差异化）
- *   2. 脚步、僵尸死亡、人类感染、倒计时、补给箱、投掷破空、枪声兜底：
- *      运行时用 AudioClip.Create 合成，不依赖任何外部音频资源
- *   3. 2D 音效（第一人称开火/脚步）走独立音频池；世界事件（僵尸死亡/感染/箱子）
- *      走 3D 音频池，带距离衰减
- *   4. 音量跟随设置面板：masterVolume × sfxVolume × 静音开关
- *
- * 生命周期：首次调用音频时创建一个 DontDestroyOnLoad 的 [FpsSfx] 宿主，
- *   跨场景/跨回合常驻；音源池按播放完成自动复用，不会随对局增长。
- */
-
-using UnityEngine;
+using System;
 using Dawn.Settings;
+using UnityEngine;
 
 namespace Dawn.Gameplay.FPS
 {
-    public static class FpsSfx
-    {
-        private const int SampleRate = 44100;
-
-        /// <summary>
-        /// 10 秒倒计时素材的起播提前量 —— 实测报数声分布在 t≈0~10s，末尾约 0.5s 为尾音。
-        /// 从剩余 10.3 秒起播，最后一个报数正好落在归零附近且尾音不会被换阶段切掉。
-        /// </summary>
-        private const float CountdownTenLeadSeconds = 10.3f;
-
-        /// <summary>AI 脚步声最远可听距离 —— 尸潮期 30+ 单位同时迈步时，远处直接跳过避免声部被抢空</summary>
-        private const float AiFootstepMaxDistance = 22f;
-
-        // ================================================================
-        // 真实素材路径（Resources 根 = Assets/Stories/Dawn/Art/Resources）
-        // ================================================================
-        private const string AkShoot1Path = "Dawn/Weapons/AK47/Sounds/G_SHOOT_AK47_1";
-        private const string AkShoot2Path = "Dawn/Weapons/AK47/Sounds/G_SHOOT_AK47_2";
-        private const string AkReloadPath = "Dawn/Weapons/AK47/Sounds/G_RELOAD_AK47";
-        private const string KnifePath = "Dawn/Weapons/AK47/Sounds/KNIFE_ATTACK_AK47";
-        private const string DeagleShootPath = "Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE";
-        private const string DeagleShoot1Path = "Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE_1";
-        private const string DeagleShoot2Path = "Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE_2";
-        private const string DeagleReloadPath = "Dawn/Weapons/DESERT/Sounds/G_RELOAD_DEAGLE";
-        private const string ExplosionPath = "Dawn/Weapons/Throwables/Grenade_Mobile/Other/explosion_01";
-
-        // 【2026-12-06 用户素材】Dawn 专属音效（Assets/Stories/Dawn/Art/Resources/Dawn/Sfx/）
-        private const string CountdownTenPath = "Dawn/Sfx/10sec_countdown";   // 10 秒倒计时报数（约 11s）
-        private const string FootstepLoopPath = "Dawn/Sfx/footsteps-loop";    // 脚步循环素材（约 4.6s，按步随机截取）
-        private const string HelicopterPath = "Dawn/Sfx/helicopterraw";       // 补给箱投放直升机（约 3s）
-        // 【2026-12-06 用户素材】切枪：原始 gun-cock.wav 前 1.56s 是近静音底噪，
-        // 真正的拉栓/上膛瞬态在 1.56~2.06s，已按该区间截取为 gun-cock-cut.wav（0.5s，带淡入淡出）
-        private const string GunCockPath = "Dawn/Sfx/gun-cock-cut";
-
-        private static AudioClip _akShoot1, _akShoot2, _akReload, _knife;
-        private static AudioClip _deagle0, _deagle1, _deagle2, _deagleReload, _explosion;
-        private static bool _akLoaded, _deagleLoaded, _knifeLoaded, _explosionLoaded;
-
-        private static AudioClip _countdownTen, _footstepLoop, _helicopter;
-        private static bool _countdownTenLoaded, _footstepLoopLoaded, _helicopterLoaded;
-        private static AudioClip _gunCock;
-        private static bool _gunCockLoaded;
-        private static AudioSource _countdownSource;   // 10 秒倒计时正在播放的音源（换阶段/回合结束可停）
-        private static bool _countdownTenStarted;      // 本段倒计时是否已经起播（每段只播一次）
-
-        // ================================================================
-        // 程序化音效（首次使用时生成并缓存）
-        // ================================================================
-        private static AudioClip[] _footsteps;
-        private static AudioClip _zombieDeath, _infection, _countdownTick, _countdownFinal;
-        private static AudioClip _crateSpawn, _whoosh, _fallbackShot;
-        private static AudioClip _fallbackWeaponSwitch;   // 真实切枪素材缺失时的程序化兜底
-
-        private static FpsSfxHost _host;
-
-        // 倒计时状态 —— 只在整数秒变化时响一次；换阶段/归零时复位
-        private static int _lastCountdownSec = int.MinValue;
-        private static bool _countdownWarmup;
-
-        // ================================================================
-        // 对外接口 —— 武器
-        // ================================================================
-
-        /// <summary>开火音效（第一人称 2D）—— 按武器类型选择素材/音高</summary>
-        public static void PlayWeaponFire(WeaponBase weapon, bool heavyMelee = false)
-        {
-            if (weapon == null) return;
-
-            switch (weapon.Kind)
-            {
-                case WeaponKind.Melee:
-                    Play2D(KnifeClip(), 0.6f,
-                        Random.Range(0.92f, 1.08f) * (heavyMelee ? 0.82f : 1f));
-                    break;
-
-                case WeaponKind.Pistol:
-                    Play2D(PickDeagleShoot(), 0.72f, Random.Range(0.97f, 1.03f));
-                    break;
-
-                case WeaponKind.Smg:
-                    // MP5：高射速，用 AK 素材提高音高并压低音量，避免连发糊成一片
-                    Play2D(PickAkShoot(), 0.42f, 1.16f);
-                    break;
-
-                case WeaponKind.Shotgun:
-                    Play2D(PickAkShoot(), 0.78f, 0.8f);
-                    break;
-
-                case WeaponKind.Sniper:
-                    // AWP：低音高 + 更大音量，单发重炮感
-                    Play2D(PickDeagleShoot(), 0.85f, 0.66f);
-                    break;
-
-                case WeaponKind.Lmg:
-                    Play2D(PickAkShoot(), 0.6f, 0.9f);
-                    break;
-
-                case WeaponKind.Rifle:
-                    Play2D(PickAkShoot(), 0.58f, Random.Range(0.97f, 1.03f));
-                    break;
-
-                default:
-                    Play2D(PickAkShoot(), 0.58f, Random.Range(0.97f, 1.03f));
-                    break;
-            }
-        }
-
-        /// <summary>换弹音效（换弹开始时播放一次）</summary>
-        public static void PlayReload(WeaponBase weapon)
-        {
-            if (weapon == null || weapon.IsMelee) return;
-
-            if (weapon.Kind == WeaponKind.Pistol)
-            {
-                EnsureDeagleClips();
-                Play2D(_deagleReload, 0.55f, 1f);
-                return;
-            }
-
-            EnsureAkClips();
-            switch (weapon.Kind)
-            {
-                case WeaponKind.Smg:
-                    Play2D(_akReload, 0.42f, 1.12f);
-                    break;
-                case WeaponKind.Sniper:
-                    Play2D(_akReload, 0.5f, 0.78f);
-                    break;
-                case WeaponKind.Shotgun:
-                case WeaponKind.Lmg:
-                    Play2D(_akReload, 0.55f, 0.86f);
-                    break;
-                default:
-                    Play2D(_akReload, 0.5f, 1f);
-                    break;
-            }
-        }
-
-        /// <summary>投掷出手的破空声</summary>
-        public static void PlayThrowWhoosh()
-        {
-            Play2D(WhooshClip, 0.45f, Random.Range(0.92f, 1.08f));
-        }
-
-        /// <summary>【2026-12-06】僵尸爪击破空声 —— 空挥也要有攻击反馈</summary>
-        public static void PlayClawWhoosh()
-        {
-            Play2D(WhooshClip, 0.55f, Random.Range(0.72f, 0.86f));
-        }
-
-        /// <summary>投掷物在爆点引爆（手雷/闪光/烟雾/燃烧瓶差异化处理）</summary>
-        public static void PlayThrowableExplosion(Vector3 position, ThrowableKind kind)
-        {
-            switch (kind)
-            {
-                case ThrowableKind.Frag:
-                    Play3D(ExplosionClip(), position, 0.9f, Random.Range(0.95f, 1.05f));
-                    break;
-                case ThrowableKind.Flash:
-                    Play3D(ExplosionClip(), position, 0.6f, 1.55f);
-                    break;
-                case ThrowableKind.Smoke:
-                    Play3D(WhooshClip, position, 0.7f, 0.55f);
-                    break;
-                case ThrowableKind.Molotov:
-                    Play3D(ExplosionClip(), position, 0.7f, 0.9f);
-                    break;
-            }
-        }
-
-        /// <summary>佣兵 BOT 开枪（3D 世界音）</summary>
-        public static void PlayBotGunshot(Vector3 position)
-        {
-            Play3D(PickAkShoot(), position, 0.5f, Random.Range(0.94f, 1.06f));
-        }
-
-        /// <summary>切换武器 —— 短促的"咔-嗒"机械声（拔枪/收枪）</summary>
-        public static void PlayWeaponSwitch()
-        {
-            Play2D(WeaponSwitchClip, 0.55f, Random.Range(0.95f, 1.06f));
-        }
-
-        // ================================================================
-        // 对外接口 —— 脚步 / 僵尸 / 感染
-        // ================================================================
-
-        /// <summary>玩家脚步声 —— 蹲伏/行走/冲刺/僵尸形态音量与音高不同</summary>
-        public static void PlayFootstep(bool crouched, bool sprinting, bool zombieForm)
-        {
-            // 脚步必须是"中高频瞬态"才听得见：单纯低频闷响在普通扬声器上几乎无声
-            float volume = zombieForm ? 0.55f : (crouched ? 0.24f : (sprinting ? 0.5f : 0.36f));
-            float pitch = Random.Range(0.96f, 1.04f) * (zombieForm ? 0.8f : 1f);
-
-            // 【2026-12-06 用户素材】真实脚步循环：每步按随机起点截取约 0.32s 的一小段，
-            // 保留游戏原有的"一步一响"节奏；素材缺失时退回旧的程序化 3 变体。
-            AudioClip loop = FootstepLoopClip();
-            if (loop != null)
-            {
-                PlayFootstepClip(loop, Vector3.zero, false, volume, pitch);
-                return;
-            }
-
-            Play2D(FootstepClip(), volume, pitch);
-        }
-
-        /// <summary>
-        /// AI（佣兵/僵尸）脚步声 —— 3D 世界音。超过 22m 直接跳过：
-        /// 尸潮期几十个单位同时迈步，全播会把脚步专用声部占满并盖住枪声。
-        /// </summary>
-        public static void PlayFootstepAt(Vector3 position, bool zombieForm, float volumeScale = 1f)
-        {
-            FpsPlayerController listener = FpsPlayerController.Instance;
-            if (listener != null)
-            {
-                Vector3 d = listener.transform.position - position;
-                if (d.sqrMagnitude > AiFootstepMaxDistance * AiFootstepMaxDistance) return;
-            }
-
-            float volume = (zombieForm ? 0.4f : 0.28f) * volumeScale;
-            float pitch = Random.Range(0.94f, 1.06f) * (zombieForm ? 0.8f : 1f);
-
-            AudioClip loop = FootstepLoopClip();
-            if (loop != null)
-            {
-                PlayFootstepClip(loop, position, true, volume, pitch);
-                return;
-            }
-
-            Play3D(FootstepClip(), position, volume, pitch);
-        }
-
-        /// <summary>从整段脚步循环里随机截取一小段播放（人类 2D / AI 3D 共用）</summary>
-        private static void PlayFootstepClip(AudioClip loop, Vector3 position, bool spatial,
-            float volume, float pitch)
-        {
-            float v = volume * SfxVolume;
-            if (v <= 0.0001f) return;
-
-            const float slice = 0.32f;
-            float maxStart = Mathf.Max(0f, loop.length - slice - 0.02f);
-            float start = maxStart > 0f ? Random.Range(0f, maxStart) : 0f;
-            Host.PlayFootstepSlice(loop, position, spatial, v, pitch, start, slice);
-        }
-
-        /// <summary>僵尸被击杀（3D 世界音；母体更低沉）</summary>
-        public static void PlayZombieDeath(Vector3 position, bool mother)
-        {
-            Play3D(ZombieDeathClip, position, mother ? 0.95f : 0.75f,
-                mother ? 0.78f : Random.Range(0.95f, 1.05f));
-        }
-
-        /// <summary>人类（BOT）被感染（3D 世界音）</summary>
-        public static void PlayInfection(Vector3 position)
-        {
-            Play3D(InfectionClip, position, 0.8f, Random.Range(0.96f, 1.04f));
-        }
-
-        /// <summary>玩家本人被感染（第一人称 2D，音量更足）</summary>
-        public static void PlayPlayerInfected()
-        {
-            Play2D(InfectionClip, 1f, 0.9f);
-        }
-
-        /// <summary>
-        /// 补给箱投放提示 —— 优先直升机素材（2D 播报，保证无论箱子刷多远都能听见；
-        /// 素材为立体声，2D 播放也避免 3D 空间化对立体声不生效的问题）。
-        /// 素材缺失时退回旧的 3D 提示音。
-        /// </summary>
-        public static void PlayCrateSpawn(Vector3 position)
-        {
-            AudioClip helicopter = HelicopterClip();
-            if (helicopter != null)
-            {
-                Play2D(helicopter, 0.85f, 1f);
-                return;
-            }
-            Play3D(CrateClip, position, 0.85f, 1f);
-        }
-
-        // ================================================================
-        // 对外接口 —— 倒计时
-        // ================================================================
-
-        /// <summary>
-        /// 每帧调用 —— 进入最后 10 秒时播放一次完整的 10 秒倒计时素材（内含报数）；
-        /// 素材缺失时退回旧的"最后 5/10 秒每秒滴答 + 归零长鸣"。
-        /// </summary>
-        public static void UpdateCountdown(float secondsLeft, bool warmup)
-        {
-            if (warmup != _countdownWarmup)
-            {
-                _countdownWarmup = warmup;
-                _lastCountdownSec = int.MinValue;
-                _countdownTenStarted = false;
-                StopCountdown();          // 换阶段：上一段倒计时尾音立即收掉
-            }
-
-            if (secondsLeft < 0f)
-            {
-                _lastCountdownSec = int.MinValue;
-                _countdownTenStarted = false;
-                return;
-            }
-
-            int sec = Mathf.CeilToInt(secondsLeft);
-
-            // ---- 真实 10 秒倒计时素材 ----
-            AudioClip full = CountdownTenClip();
-            if (full != null)
-            {
-                if (secondsLeft > CountdownTenLeadSeconds)
-                {
-                    _lastCountdownSec = sec;
-                    _countdownTenStarted = false;   // 还没到最后 10 秒（新一段倒计时）
-                    return;
-                }
-                if (secondsLeft > 0f && !_countdownTenStarted)
-                {
-                    StopCountdown();
-                    _countdownSource = Play2D(full, 0.75f, 1f);
-                    _countdownTenStarted = true;    // 每段倒计时只播一次
-                    Host.SetCountdownSource(_countdownSource);   // 跟随 ESC 暂停一起暂停
-                }
-                _lastCountdownSec = sec;
-                return;
-            }
-
-            // ---- 兜底：素材缺失 → 旧逻辑 ----
-            int threshold = warmup ? 5 : 10;
-            if (sec <= 0)
-            {
-                if (_lastCountdownSec > 0)
-                    Play2D(CountdownFinalClip, 0.7f, warmup ? 0.9f : 0.7f);
-                _lastCountdownSec = 0;
-                return;
-            }
-            if (sec > threshold)
-            {
-                _lastCountdownSec = sec;
-                return;
-            }
-            if (sec != _lastCountdownSec)
-            {
-                _lastCountdownSec = sec;
-                Play2D(CountdownTickClip, 0.4f, warmup ? 1.1f : 0.82f);
-            }
-        }
-
-        /// <summary>立即停止 10 秒倒计时音效（回合结束 / 换阶段 / 退出模式）</summary>
-        public static void StopCountdown()
-        {
-            if (_host != null) _host.StopCountdownSource();
-            _countdownSource = null;
-            _countdownTenStarted = false;   // 下一回合（感染倒计时）可以重新起播
-        }
-
-        // ================================================================
-        // 播放 / 音量
-        // ================================================================
-
-        private static FpsSfxHost Host
-        {
-            get
-            {
-                if (_host == null)
-                {
-                    _host = Object.FindObjectOfType<FpsSfxHost>();
-                    if (_host == null)
-                    {
-                        var go = new GameObject("[FpsSfx]");
-                        _host = go.AddComponent<FpsSfxHost>();
-                        Object.DontDestroyOnLoad(go);
-                    }
-                }
-                return _host;
-            }
-        }
-
-        /// <summary>
-        /// 【2026-12-05 卡顿优化】战斗音效预热 —— 在场景构建阶段主动创建宿主并合成/加载常用音效，
-        /// 避免"感染爆发第一秒"才首次合成感染/死亡音效 + 首次创建音频池的尖峰。
-        /// </summary>
-        public static void Prewarm()
-        {
-            _ = Host;
-            Host.Prewarm();   // 预建 2D/3D 音源池（首次播放不再 new AudioSource）
-            _ = InfectionClip;
-            _ = ZombieDeathClip;
-            _ = CountdownTickClip;
-            _ = CountdownFinalClip;
-            _ = CrateClip;
-            _ = WhooshClip;
-            _ = FootstepClip();
-            _ = FallbackShot;
-            _ = WeaponSwitchClip;
-            EnsureAkClips();
-            EnsureDeagleClips();
-            EnsureKnifeClip();
-            _ = ExplosionClip();
-            // 【2026-12-06 用户素材】Dawn 专属音效一并预热，避免首次倒计时/脚步/补给箱才读盘
-            _ = CountdownTenClip();
-            _ = FootstepLoopClip();
-            _ = HelicopterClip();
-        }
-
-        /// <summary>设置面板的音效总音量（主音量 × 音效音量 × 静音）</summary>
-        private static float SfxVolume
-        {
-            get
-            {
-                if (SettingsManager.Instance == null) return 1f;
-                // 注意：AudioSettings 与 UnityEngine.AudioSettings 同名，必须全限定
-                Dawn.Settings.AudioSettings a = SettingsManager.Current.audio;
-                return Mathf.Clamp01(a.masterVolume) * (a.masterMuted ? 0f : 1f)
-                    * Mathf.Clamp01(a.sfxVolume);
-            }
-        }
-
-        private static AudioSource Play2D(AudioClip clip, float volume, float pitch = 1f)
-        {
-            if (clip == null) return null;
-            float v = volume * SfxVolume;
-            if (v <= 0.0001f) return null;
-            return Host.Play2D(clip, v, pitch);
-        }
-
-        private static void Play3D(AudioClip clip, Vector3 position, float volume, float pitch = 1f)
-        {
-            if (clip == null) return;
-            float v = volume * SfxVolume;
-            if (v <= 0.0001f) return;
-            Host.Play3D(clip, position, v, pitch);
-        }
-
-        // ================================================================
-        // 真实素材加载
-        // ================================================================
-
-        private static void EnsureAkClips()
-        {
-            if (_akLoaded) return;
-            _akLoaded = true;
-            _akShoot1 = Resources.Load<AudioClip>(AkShoot1Path);
-            _akShoot2 = Resources.Load<AudioClip>(AkShoot2Path);
-            _akReload = Resources.Load<AudioClip>(AkReloadPath);
-            if (_akShoot1 == null || _akShoot2 == null)
-                Debug.LogWarning("[FpsSfx] AK47 枪声素材缺失，将使用程序化枪声兜底");
-        }
-
-        private static void EnsureDeagleClips()
-        {
-            if (_deagleLoaded) return;
-            _deagleLoaded = true;
-            _deagle0 = Resources.Load<AudioClip>(DeagleShootPath);
-            _deagle1 = Resources.Load<AudioClip>(DeagleShoot1Path);
-            _deagle2 = Resources.Load<AudioClip>(DeagleShoot2Path);
-            _deagleReload = Resources.Load<AudioClip>(DeagleReloadPath);
-        }
-
-        private static void EnsureKnifeClip()
-        {
-            if (_knifeLoaded) return;
-            _knifeLoaded = true;
-            _knife = Resources.Load<AudioClip>(KnifePath);
-        }
-
-        // ---- 【2026-12-06 用户素材】Dawn 专属音效加载（缺失时各调用点自动回退旧音效） ----
-
-        private static AudioClip CountdownTenClip()
-        {
-            if (!_countdownTenLoaded)
-            {
-                _countdownTenLoaded = true;
-                _countdownTen = Resources.Load<AudioClip>(CountdownTenPath);
-                if (_countdownTen == null)
-                    Debug.LogWarning("[FpsSfx] 倒计时音效缺失: Resources/" + CountdownTenPath + "（已回退旧滴答音）");
-            }
-            return _countdownTen;
-        }
-
-        private static AudioClip FootstepLoopClip()
-        {
-            if (!_footstepLoopLoaded)
-            {
-                _footstepLoopLoaded = true;
-                _footstepLoop = Resources.Load<AudioClip>(FootstepLoopPath);
-                if (_footstepLoop == null)
-                    Debug.LogWarning("[FpsSfx] 脚步音效缺失: Resources/" + FootstepLoopPath + "（已回退程序化脚步）");
-            }
-            return _footstepLoop;
-        }
-
-        private static AudioClip HelicopterClip()
-        {
-            if (!_helicopterLoaded)
-            {
-                _helicopterLoaded = true;
-                _helicopter = Resources.Load<AudioClip>(HelicopterPath);
-                if (_helicopter == null)
-                    Debug.LogWarning("[FpsSfx] 直升机音效缺失: Resources/" + HelicopterPath + "（已回退旧补给箱提示音）");
-                else
-                    Debug.Log($"[FpsSfx] ✅ 直升机音效已加载: {HelicopterPath}（{_helicopter.length:0.0}s，补给箱投放时 2D 播报）");
-            }
-            return _helicopter;
-        }
-
-        private static AudioClip PickAkShoot()
-        {
-            EnsureAkClips();
-            if (_akShoot1 == null && _akShoot2 == null) return FallbackShot;
-            if (_akShoot1 == null) return _akShoot2;
-            if (_akShoot2 == null) return _akShoot1;
-            return Random.value < 0.5f ? _akShoot1 : _akShoot2;
-        }
-
-        private static AudioClip PickDeagleShoot()
-        {
-            EnsureDeagleClips();
-            int pick = Random.Range(0, 3);
-            AudioClip c = pick == 0 ? _deagle0 : (pick == 1 ? _deagle1 : _deagle2);
-            if (c != null) return c;
-            // 三发素材都缺时退回任意一把已加载的
-            if (_deagle0 != null) return _deagle0;
-            if (_deagle1 != null) return _deagle1;
-            if (_deagle2 != null) return _deagle2;
-            return FallbackShot;
-        }
-
-        private static AudioClip KnifeClip()
-        {
-            EnsureKnifeClip();
-            return _knife != null ? _knife : FallbackShot;
-        }
-
-        private static AudioClip ExplosionClip()
-        {
-            if (!_explosionLoaded)
-            {
-                _explosionLoaded = true;
-                _explosion = Resources.Load<AudioClip>(ExplosionPath);
-            }
-            return _explosion != null ? _explosion : FallbackShot;
-        }
-
-        // ================================================================
-        // 程序化音效生成
-        // ================================================================
-
-        private static AudioClip FootstepClip()
-        {
-            if (_footsteps == null)
-            {
-                _footsteps = new AudioClip[3];
-                for (int i = 0; i < _footsteps.Length; i++) _footsteps[i] = BuildFootstep(i);
-            }
-            return _footsteps[Random.Range(0, _footsteps.Length)];
-        }
-
-        private static AudioClip ZombieDeathClip
-        {
-            get
-            {
-                if (_zombieDeath == null) _zombieDeath = BuildZombieDeath();
-                return _zombieDeath;
-            }
-        }
-
-        private static AudioClip InfectionClip
-        {
-            get
-            {
-                if (_infection == null) _infection = BuildInfection();
-                return _infection;
-            }
-        }
-
-        private static AudioClip CountdownTickClip
-        {
-            get
-            {
-                if (_countdownTick == null) _countdownTick = BuildCountdownTick();
-                return _countdownTick;
-            }
-        }
-
-        private static AudioClip CountdownFinalClip
-        {
-            get
-            {
-                if (_countdownFinal == null) _countdownFinal = BuildCountdownFinal();
-                return _countdownFinal;
-            }
-        }
-
-        private static AudioClip CrateClip
-        {
-            get
-            {
-                if (_crateSpawn == null) _crateSpawn = BuildCrateSpawn();
-                return _crateSpawn;
-            }
-        }
-
-        private static AudioClip WhooshClip
-        {
-            get
-            {
-                if (_whoosh == null) _whoosh = BuildWhoosh();
-                return _whoosh;
-            }
-        }
-
-        private static AudioClip FallbackShot
-        {
-            get
-            {
-                if (_fallbackShot == null) _fallbackShot = BuildFallbackShot();
-                return _fallbackShot;
-            }
-        }
-
-        private static AudioClip WeaponSwitchClip
-        {
-            get
-            {
-                // 【2026-12-06 用户素材】优先使用真实的拉栓/上膛声（gun-cock-cut.wav，0.5s），
-                // 素材缺失时才回退旧的程序化"咔-嗒"。
-                if (!_gunCockLoaded)
-                {
-                    _gunCockLoaded = true;
-                    _gunCock = Resources.Load<AudioClip>(GunCockPath);
-                    if (_gunCock == null)
-                        Debug.LogWarning("[FpsSfx] 切枪音效缺失: Resources/" + GunCockPath + "（已回退程序化切枪声）");
-                    else
-                        Debug.Log($"[FpsSfx] ✅ 切枪音效已加载: {GunCockPath}（{_gunCock.length:0.00}s）");
-                }
-                if (_gunCock != null) return _gunCock;
-
-                if (_fallbackWeaponSwitch == null) _fallbackWeaponSwitch = BuildWeaponSwitch();
-                return _fallbackWeaponSwitch;
-            }
-        }
-
-        /// <summary>脚步：低频闷响 + 中高频鞋底瞬态（3 个变体，避免重复感）</summary>
-        private static AudioClip BuildFootstep(int variant)
-        {
-            float duration = 0.14f + variant * 0.012f;
-            int n = Mathf.Max(16, Mathf.RoundToInt(SampleRate * duration));
-            var data = new float[n];
-            var rng = new System.Random(7001 + variant * 131);
-            float low = 0f;
-            float baseFreq = 108f + variant * 18f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                // 一阶低通 → 低频 body；white - low = 高通成分（鞋底/碎屑的清脆瞬态）
-                low = low * 0.62f + white * 0.38f;
-                float high = white - low;
-
-                float thump = Mathf.Sin(2f * Mathf.PI * (baseFreq - 35f * t) * t);
-                float body = low * Mathf.Exp(-38f * t);
-                float crisp = high * Mathf.Exp(-52f * t);
-                // 中频"踏"声共振 —— 保证手机/笔记本扬声器也能听到
-                float tap = Mathf.Sin(2f * Mathf.PI * (900f + variant * 120f) * t) * Mathf.Exp(-70f * t);
-
-                data[i] = thump * Mathf.Exp(-26f * t) * 0.5f
-                    + body * 0.55f
-                    + crisp * 0.8f
-                    + tap * 0.35f;
-            }
-
-            NormalizeAndFade(data, 0.92f);
-            return MakeClip("FpsFootstep" + variant, data);
-        }
-
-        /// <summary>僵尸死亡：低频嘶吼（下滑音高 + 粗糙谐波 + 噪声）</summary>
-        private static AudioClip BuildZombieDeath()
-        {
-            float duration = 0.95f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-            var rng = new System.Random(90210);
-            float phase = 0f;
-            float low = 0f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float f = Mathf.Lerp(155f, 48f, Mathf.Clamp01(t / 0.7f));
-                phase += 2f * Mathf.PI * f / SampleRate;
-
-                float growl = Mathf.Sin(phase) * 0.6f
-                    + Mathf.Sin(phase * 2.01f) * 0.25f
-                    + Mathf.Sin(phase * 3.03f) * 0.12f;
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                low = low * 0.85f + white * 0.15f;
-                float noise = low * (0.35f + 0.25f * Mathf.Sin(2f * Mathf.PI * 7f * t));
-
-                float env = Mathf.Clamp01(t / 0.03f) * Mathf.Exp(-2.6f * t);
-                data[i] = (growl + noise) * env * 0.7f;
-            }
-
-            NormalizeAndFade(data, 0.8f);
-            return MakeClip("FpsZombieDeath", data);
-        }
-
-        /// <summary>人类感染：下滑尖啸 + 低频冲击（恐怖片感染 sting）</summary>
-        private static AudioClip BuildInfection()
-        {
-            float duration = 1.35f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-            var rng = new System.Random(31337);
-            float phase = 0f;
-            float low = 0f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float k = Mathf.Clamp01(t / duration);
-                float f = Mathf.Lerp(760f, 90f, k) * (1f + 0.03f * Mathf.Sin(2f * Mathf.PI * 6f * t));
-                phase += 2f * Mathf.PI * f / SampleRate;
-
-                float tone = Mathf.Sin(phase) * 0.45f + Mathf.Sin(phase * 2.01f) * 0.18f;
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                low = low * 0.82f + white * 0.18f;
-                float noise = low * 0.25f;
-
-                float sub = Mathf.Sin(2f * Mathf.PI * 55f * t) * Mathf.Exp(-4f * t) * 0.5f;
-                float env = Mathf.Clamp01(t / 0.012f) * Mathf.Exp(-2.2f * t);
-                data[i] = (tone + noise + sub) * env;
-            }
-
-            NormalizeAndFade(data, 0.85f);
-            return MakeClip("FpsInfection", data);
-        }
-
-        /// <summary>倒计时滴答：短促高频提示音</summary>
-        private static AudioClip BuildCountdownTick()
-        {
-            float duration = 0.09f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float env = Mathf.Clamp01(t / 0.003f) * Mathf.Exp(-38f * t);
-                data[i] = Mathf.Sin(2f * Mathf.PI * 1050f * t) * env * 0.7f;
-            }
-
-            FadeEdges(data);
-            return MakeClip("FpsCountdownTick", data);
-        }
-
-        /// <summary>倒计时归零：上扬警报长鸣</summary>
-        private static AudioClip BuildCountdownFinal()
-        {
-            float duration = 0.6f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float k = Mathf.Clamp01(t / duration);
-                float f = Mathf.Lerp(600f, 1100f, k);
-                float tremolo = 0.6f + 0.4f * Mathf.Sin(2f * Mathf.PI * 10f * t);
-                float env = Mathf.Clamp01(t / 0.01f) * Mathf.Exp(-3f * t);
-                data[i] = Mathf.Sin(2f * Mathf.PI * f * t) * tremolo * env * 0.75f;
-            }
-
-            FadeEdges(data);
-            return MakeClip("FpsCountdownFinal", data);
-        }
-
-        /// <summary>补给箱出现：三音上行提示（880 → 1174 → 1568）</summary>
-        private static AudioClip BuildCrateSpawn()
-        {
-            float duration = 0.9f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float noteStart;
-                float freq;
-                if (t < 0.3f) { noteStart = 0f; freq = 880f; }
-                else if (t < 0.6f) { noteStart = 0.3f; freq = 1174.7f; }
-                else { noteStart = 0.6f; freq = 1568f; }
-
-                float local = t - noteStart;
-                float env = Mathf.Clamp01(local / 0.005f) * Mathf.Exp(-6f * local);
-                data[i] = (Mathf.Sin(2f * Mathf.PI * freq * t)
-                    + 0.3f * Mathf.Sin(2f * Mathf.PI * freq * 2f * t)) * env * 0.38f;
-            }
-
-            FadeEdges(data);
-            return MakeClip("FpsCrateSpawn", data);
-        }
-
-        /// <summary>投掷破空/烟幕：带包络的低通噪声</summary>
-        private static AudioClip BuildWhoosh()
-        {
-            float duration = 0.3f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-            var rng = new System.Random(4242);
-            float low = 0f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                low = low * 0.88f + white * 0.12f;
-                float env = Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / duration));
-                data[i] = low * env * 0.9f;
-            }
-
-            NormalizeAndFade(data, 0.85f);
-            return MakeClip("FpsWhoosh", data);
-        }
-
-        /// <summary>枪声兜底：素材缺失时也能听到"砰"（噪声爆点 + 低频下坠）</summary>
-        private static AudioClip BuildFallbackShot()
-        {
-            float duration = 0.22f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-            var rng = new System.Random(8080);
-            float low = 0f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                low = low * 0.6f + white * 0.4f;
-                float bang = low * Mathf.Exp(-18f * t);
-                float thump = Mathf.Sin(2f * Mathf.PI * (95f - 180f * t) * t) * Mathf.Exp(-14f * t);
-                data[i] = bang * 0.8f + thump * 0.5f;
-            }
-
-            NormalizeAndFade(data, 0.9f);
-            return MakeClip("FpsFallbackShot", data);
-        }
-
-        /// <summary>切枪：两声金属"咔-嗒"（第 0.10s 第二下，音高略高），带一点衣物摩擦噪声</summary>
-        private static AudioClip BuildWeaponSwitch()
-        {
-            float duration = 0.26f;
-            int n = Mathf.RoundToInt(SampleRate * duration);
-            var data = new float[n];
-            var rng = new System.Random(24680);
-            float low = 0f;
-
-            for (int i = 0; i < n; i++)
-            {
-                float t = (float)i / SampleRate;
-                float white = (float)(rng.NextDouble() * 2.0 - 1.0);
-                low = low * 0.72f + white * 0.28f;
-                float high = white - low;
-
-                // 第一下：收枪 / 解除握持
-                float click1 = (high * Mathf.Exp(-60f * t) * 0.9f
-                    + Mathf.Sin(2f * Mathf.PI * 2100f * t) * Mathf.Exp(-55f * t) * 0.5f);
-                // 第二下：拔枪 / 上膛到位（0.10s 起）
-                float t2 = t - 0.10f;
-                float click2 = 0f;
-                if (t2 >= 0f)
-                {
-                    click2 = high * Mathf.Exp(-55f * t2) * 0.85f
-                        + Mathf.Sin(2f * Mathf.PI * 2650f * t2) * Mathf.Exp(-48f * t2) * 0.45f;
-                }
-                // 衣物/枪身摩擦底噪
-                float rustle = low * 0.12f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(t / duration));
-
-                data[i] = click1 + click2 + rustle;
-            }
-
-            NormalizeAndFade(data, 0.85f);
-            return MakeClip("FpsWeaponSwitch", data);
-        }
-
-        // ================================================================
-        // 波形工具
-        // ================================================================
-
-        private static AudioClip MakeClip(string name, float[] data)
-        {
-            var clip = AudioClip.Create(name, data.Length, 1, SampleRate, false);
-            clip.SetData(data, 0);
-            return clip;
-        }
-
-        /// <summary>峰值归一化 + 首尾淡入淡出（防爆音/点击声）</summary>
-        private static void NormalizeAndFade(float[] data, float peak)
-        {
-            float max = 0.0001f;
-            for (int i = 0; i < data.Length; i++)
-            {
-                float a = Mathf.Abs(data[i]);
-                if (a > max) max = a;
-            }
-            float scale = peak / max;
-            for (int i = 0; i < data.Length; i++) data[i] = Mathf.Clamp(data[i] * scale, -1f, 1f);
-            FadeEdges(data);
-        }
-
-        private static void FadeEdges(float[] data)
-        {
-            int fade = Mathf.Min(Mathf.RoundToInt(SampleRate * 0.002f), data.Length / 4);
-            for (int i = 0; i < fade; i++)
-            {
-                float k = (float)i / fade;
-                data[i] *= k;
-                data[data.Length - 1 - i] *= k;
-            }
-        }
-    }
+	public static class FpsSfx
+	{
+		private const int SampleRate = 44100;
+
+		private const float CountdownTenLeadSeconds = 10.3f;
+
+		private const float AiFootstepMaxDistance = 22f;
+
+		private const string AkShoot1Path = "Dawn/Weapons/AK47/Sounds/G_SHOOT_AK47_1";
+
+		private const string AkShoot2Path = "Dawn/Weapons/AK47/Sounds/G_SHOOT_AK47_2";
+
+		private const string AkReloadPath = "Dawn/Weapons/AK47/Sounds/G_RELOAD_AK47";
+
+		private const string KnifePath = "Dawn/Weapons/AK47/Sounds/KNIFE_ATTACK_AK47";
+
+		private const string DeagleShootPath = "Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE";
+
+		private const string DeagleShoot1Path = "Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE_1";
+
+		private const string DeagleShoot2Path = "Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE_2";
+
+		private const string DeagleReloadPath = "Dawn/Weapons/DESERT/Sounds/G_RELOAD_DEAGLE";
+
+		private const string ExplosionPath = "Dawn/Weapons/Throwables/Grenade_Mobile/Other/explosion_01";
+
+		private const string CountdownTenPath = "Dawn/Sfx/10sec_countdown";
+
+		private const string FootstepLoopPath = "Dawn/Sfx/footsteps-loop";
+
+		private const string HelicopterPath = "Dawn/Sfx/helicopterraw";
+
+		private const string GunCockPath = "Dawn/Sfx/gun-cock-cut";
+
+		private static AudioClip _akShoot1;
+
+		private static AudioClip _akShoot2;
+
+		private static AudioClip _akReload;
+
+		private static AudioClip _knife;
+
+		private static AudioClip _deagle0;
+
+		private static AudioClip _deagle1;
+
+		private static AudioClip _deagle2;
+
+		private static AudioClip _deagleReload;
+
+		private static AudioClip _explosion;
+
+		private static bool _akLoaded;
+
+		private static bool _deagleLoaded;
+
+		private static bool _knifeLoaded;
+
+		private static bool _explosionLoaded;
+
+		private static AudioClip _countdownTen;
+
+		private static AudioClip _footstepLoop;
+
+		private static AudioClip _helicopter;
+
+		private static bool _countdownTenLoaded;
+
+		private static bool _footstepLoopLoaded;
+
+		private static bool _helicopterLoaded;
+
+		private static AudioClip _gunCock;
+
+		private static bool _gunCockLoaded;
+
+		private static AudioSource _countdownSource;
+
+		private static bool _countdownTenStarted;
+
+		private static AudioClip[] _footsteps;
+
+		private static AudioClip _zombieDeath;
+
+		private static AudioClip _infection;
+
+		private static AudioClip _countdownTick;
+
+		private static AudioClip _countdownFinal;
+
+		private static AudioClip _crateSpawn;
+
+		private static AudioClip _whoosh;
+
+		private static AudioClip _fallbackShot;
+
+		private static AudioClip _fallbackWeaponSwitch;
+
+		private static AudioClip _levelUp;
+
+		private static FpsSfxHost _host;
+
+		private static int _lastCountdownSec = int.MinValue;
+
+		private static bool _countdownWarmup;
+
+		private static FpsSfxHost Host
+		{
+			get
+			{
+				if (_host == null)
+				{
+					_host = UnityEngine.Object.FindObjectOfType<FpsSfxHost>();
+					if (_host == null)
+					{
+						GameObject gameObject = new GameObject("[FpsSfx]");
+						_host = gameObject.AddComponent<FpsSfxHost>();
+						UnityEngine.Object.DontDestroyOnLoad(gameObject);
+					}
+				}
+				return _host;
+			}
+		}
+
+		private static float SfxVolume
+		{
+			get
+			{
+				if (SettingsManager.Instance == null)
+				{
+					return 1f;
+				}
+				Dawn.Settings.AudioSettings audio = SettingsManager.Current.audio;
+				return Mathf.Clamp01(audio.masterVolume) * (audio.masterMuted ? 0f : 1f) * Mathf.Clamp01(audio.sfxVolume);
+			}
+		}
+
+		private static AudioClip ZombieDeathClip
+		{
+			get
+			{
+				if (_zombieDeath == null)
+				{
+					_zombieDeath = BuildZombieDeath();
+				}
+				return _zombieDeath;
+			}
+		}
+
+		private static AudioClip InfectionClip
+		{
+			get
+			{
+				if (_infection == null)
+				{
+					_infection = BuildInfection();
+				}
+				return _infection;
+			}
+		}
+
+		private static AudioClip CountdownTickClip
+		{
+			get
+			{
+				if (_countdownTick == null)
+				{
+					_countdownTick = BuildCountdownTick();
+				}
+				return _countdownTick;
+			}
+		}
+
+		private static AudioClip CountdownFinalClip
+		{
+			get
+			{
+				if (_countdownFinal == null)
+				{
+					_countdownFinal = BuildCountdownFinal();
+				}
+				return _countdownFinal;
+			}
+		}
+
+		private static AudioClip CrateClip
+		{
+			get
+			{
+				if (_crateSpawn == null)
+				{
+					_crateSpawn = BuildCrateSpawn();
+				}
+				return _crateSpawn;
+			}
+		}
+
+		private static AudioClip WhooshClip
+		{
+			get
+			{
+				if (_whoosh == null)
+				{
+					_whoosh = BuildWhoosh();
+				}
+				return _whoosh;
+			}
+		}
+
+		private static AudioClip FallbackShot
+		{
+			get
+			{
+				if (_fallbackShot == null)
+				{
+					_fallbackShot = BuildFallbackShot();
+				}
+				return _fallbackShot;
+			}
+		}
+
+		private static AudioClip LevelUpClip
+		{
+			get
+			{
+				if (_levelUp == null)
+				{
+					_levelUp = BuildLevelUp();
+				}
+				return _levelUp;
+			}
+		}
+
+		private static AudioClip WeaponSwitchClip
+		{
+			get
+			{
+				if (!_gunCockLoaded)
+				{
+					_gunCockLoaded = true;
+					_gunCock = Resources.Load<AudioClip>("Dawn/Sfx/gun-cock-cut");
+					if (_gunCock == null)
+					{
+						Debug.LogWarning("[FpsSfx] 切枪音效缺失: Resources/Dawn/Sfx/gun-cock-cut（已回退程序化切枪声）");
+					}
+					else
+					{
+						Debug.Log(string.Format("[FpsSfx] ✅ 切枪音效已加载: {0}（{1:0.00}s）", "Dawn/Sfx/gun-cock-cut", _gunCock.length));
+					}
+				}
+				if (_gunCock != null)
+				{
+					return _gunCock;
+				}
+				if (_fallbackWeaponSwitch == null)
+				{
+					_fallbackWeaponSwitch = BuildWeaponSwitch();
+				}
+				return _fallbackWeaponSwitch;
+			}
+		}
+
+		public static void PlayWeaponFire(WeaponBase weapon, bool heavyMelee = false)
+		{
+			if (weapon != null)
+			{
+				switch (weapon.Kind)
+				{
+				case WeaponKind.Melee:
+					Play2D(KnifeClip(), 0.6f, UnityEngine.Random.Range(0.92f, 1.08f) * (heavyMelee ? 0.82f : 1f));
+					break;
+				case WeaponKind.Pistol:
+					Play2D(PickDeagleShoot(), 0.72f, UnityEngine.Random.Range(0.97f, 1.03f));
+					break;
+				case WeaponKind.Smg:
+					Play2D(PickAkShoot(), 0.42f, 1.16f);
+					break;
+				case WeaponKind.Shotgun:
+					Play2D(PickAkShoot(), 0.78f, 0.8f);
+					break;
+				case WeaponKind.Sniper:
+					Play2D(PickDeagleShoot(), 0.85f, 0.66f);
+					break;
+				case WeaponKind.Lmg:
+					Play2D(PickAkShoot(), 0.6f, 0.9f);
+					break;
+				case WeaponKind.Rifle:
+					Play2D(PickAkShoot(), 0.58f, UnityEngine.Random.Range(0.97f, 1.03f));
+					break;
+				default:
+					Play2D(PickAkShoot(), 0.58f, UnityEngine.Random.Range(0.97f, 1.03f));
+					break;
+				}
+			}
+		}
+
+		public static void PlayReload(WeaponBase weapon)
+		{
+			if (weapon == null || weapon.IsMelee)
+			{
+				return;
+			}
+			if (weapon.Kind == WeaponKind.Pistol)
+			{
+				EnsureDeagleClips();
+				Play2D(_deagleReload, 0.55f);
+				return;
+			}
+			EnsureAkClips();
+			switch (weapon.Kind)
+			{
+			case WeaponKind.Smg:
+				Play2D(_akReload, 0.42f, 1.12f);
+				break;
+			case WeaponKind.Sniper:
+				Play2D(_akReload, 0.5f, 0.78f);
+				break;
+			case WeaponKind.Shotgun:
+			case WeaponKind.Lmg:
+				Play2D(_akReload, 0.55f, 0.86f);
+				break;
+			default:
+				Play2D(_akReload, 0.5f);
+				break;
+			}
+		}
+
+		public static void PlayCustom2D(AudioClip clip, float volume = 1f, float pitch = 1f)
+		{
+			Play2D(clip, volume, pitch);
+		}
+
+		public static void PlayCustom3D(AudioClip clip, Vector3 position, float volume = 1f, float pitch = 1f)
+		{
+			Play3D(clip, position, volume, pitch);
+		}
+
+		public static void PlayThrowWhoosh()
+		{
+			Play2D(WhooshClip, 0.45f, UnityEngine.Random.Range(0.92f, 1.08f));
+		}
+
+		public static void PlayClawWhoosh()
+		{
+			Play2D(WhooshClip, 0.55f, UnityEngine.Random.Range(0.72f, 0.86f));
+		}
+
+		public static void PlayThrowableExplosion(Vector3 position, ThrowableKind kind)
+		{
+			switch (kind)
+			{
+			case ThrowableKind.Frag:
+				Play3D(ExplosionClip(), position, 0.9f, UnityEngine.Random.Range(0.95f, 1.05f));
+				break;
+			case ThrowableKind.Flash:
+				Play3D(ExplosionClip(), position, 0.6f, 1.55f);
+				break;
+			case ThrowableKind.Smoke:
+				Play3D(WhooshClip, position, 0.7f, 0.55f);
+				break;
+			case ThrowableKind.Molotov:
+				Play3D(ExplosionClip(), position, 0.7f, 0.9f);
+				break;
+			}
+		}
+
+		public static void PlayBotGunshot(Vector3 position)
+		{
+			Play3D(PickAkShoot(), position, 0.5f, UnityEngine.Random.Range(0.94f, 1.06f));
+		}
+
+		public static void PlayWeaponSwitch()
+		{
+			Play2D(WeaponSwitchClip, 0.55f, UnityEngine.Random.Range(0.95f, 1.06f));
+		}
+
+		public static void PlayFootstep(bool crouched, bool sprinting, bool zombieForm)
+		{
+			float volume = (zombieForm ? 0.55f : (crouched ? 0.24f : (sprinting ? 0.5f : 0.36f)));
+			float pitch = UnityEngine.Random.Range(0.96f, 1.04f) * (zombieForm ? 0.8f : 1f);
+			AudioClip audioClip = FootstepLoopClip();
+			if (audioClip != null)
+			{
+				PlayFootstepClip(audioClip, Vector3.zero, spatial: false, volume, pitch);
+			}
+			else
+			{
+				Play2D(FootstepClip(), volume, pitch);
+			}
+		}
+
+		public static void PlayFootstepAt(Vector3 position, bool zombieForm, float volumeScale = 1f)
+		{
+			FpsPlayerController instance = FpsPlayerController.Instance;
+			if (!(instance != null) || !((instance.transform.position - position).sqrMagnitude > 484f))
+			{
+				float volume = (zombieForm ? 0.4f : 0.28f) * volumeScale;
+				float pitch = UnityEngine.Random.Range(0.94f, 1.06f) * (zombieForm ? 0.8f : 1f);
+				AudioClip audioClip = FootstepLoopClip();
+				if (audioClip != null)
+				{
+					PlayFootstepClip(audioClip, position, spatial: true, volume, pitch);
+				}
+				else
+				{
+					Play3D(FootstepClip(), position, volume, pitch);
+				}
+			}
+		}
+
+		private static void PlayFootstepClip(AudioClip loop, Vector3 position, bool spatial, float volume, float pitch)
+		{
+			float num = volume * SfxVolume;
+			if (!(num <= 0.0001f))
+			{
+				float num2 = Mathf.Max(0f, loop.length - 0.32f - 0.02f);
+				float startTime = ((num2 > 0f) ? UnityEngine.Random.Range(0f, num2) : 0f);
+				Host.PlayFootstepSlice(loop, position, spatial, num, pitch, startTime, 0.32f);
+			}
+		}
+
+		public static void PlayZombieDeath(Vector3 position, bool mother)
+		{
+			Play3D(ZombieDeathClip, position, mother ? 0.95f : 0.75f, mother ? 0.78f : UnityEngine.Random.Range(0.95f, 1.05f));
+		}
+
+		public static void PlayInfection(Vector3 position)
+		{
+			Play3D(InfectionClip, position, 0.8f, UnityEngine.Random.Range(0.96f, 1.04f));
+		}
+
+		public static void PlayPlayerInfected()
+		{
+			Play2D(InfectionClip, 1f, 0.9f);
+		}
+
+		public static void PlayLevelUp()
+		{
+			Play2D(LevelUpClip, 0.85f);
+		}
+
+		public static void PlayCrateSpawn(Vector3 position)
+		{
+			AudioClip audioClip = HelicopterClip();
+			if (audioClip != null)
+			{
+				Play2D(audioClip, 0.85f);
+			}
+			else
+			{
+				Play3D(CrateClip, position, 0.85f);
+			}
+		}
+
+		public static void UpdateCountdown(float secondsLeft, bool warmup)
+		{
+			if (warmup != _countdownWarmup)
+			{
+				_countdownWarmup = warmup;
+				_lastCountdownSec = int.MinValue;
+				_countdownTenStarted = false;
+				StopCountdown();
+			}
+			if (secondsLeft < 0f)
+			{
+				_lastCountdownSec = int.MinValue;
+				_countdownTenStarted = false;
+				return;
+			}
+			int num = Mathf.CeilToInt(secondsLeft);
+			AudioClip audioClip = CountdownTenClip();
+			if (audioClip != null)
+			{
+				if (secondsLeft > 10.3f)
+				{
+					_lastCountdownSec = num;
+					_countdownTenStarted = false;
+					return;
+				}
+				if (secondsLeft > 0f && !_countdownTenStarted)
+				{
+					StopCountdown();
+					_countdownSource = Play2D(audioClip, 0.75f);
+					_countdownTenStarted = true;
+					Host.SetCountdownSource(_countdownSource);
+				}
+				_lastCountdownSec = num;
+				return;
+			}
+			int num2 = (warmup ? 5 : 10);
+			if (num <= 0)
+			{
+				if (_lastCountdownSec > 0)
+				{
+					Play2D(CountdownFinalClip, 0.7f, warmup ? 0.9f : 0.7f);
+				}
+				_lastCountdownSec = 0;
+			}
+			else if (num > num2)
+			{
+				_lastCountdownSec = num;
+			}
+			else if (num != _lastCountdownSec)
+			{
+				_lastCountdownSec = num;
+				Play2D(CountdownTickClip, 0.4f, warmup ? 1.1f : 0.82f);
+			}
+		}
+
+		public static void StopCountdown()
+		{
+			if (_host != null)
+			{
+				_host.StopCountdownSource();
+			}
+			_countdownSource = null;
+			_countdownTenStarted = false;
+		}
+
+		public static void Prewarm()
+		{
+			_ = Host;
+			Host.Prewarm();
+			_ = InfectionClip;
+			_ = ZombieDeathClip;
+			_ = CountdownTickClip;
+			_ = CountdownFinalClip;
+			_ = CrateClip;
+			_ = WhooshClip;
+			FootstepClip();
+			_ = FallbackShot;
+			_ = WeaponSwitchClip;
+			EnsureAkClips();
+			EnsureDeagleClips();
+			EnsureKnifeClip();
+			ExplosionClip();
+			CountdownTenClip();
+			FootstepLoopClip();
+			HelicopterClip();
+		}
+
+		private static AudioSource Play2D(AudioClip clip, float volume, float pitch = 1f)
+		{
+			if (clip == null)
+			{
+				return null;
+			}
+			float num = volume * SfxVolume;
+			if (num <= 0.0001f)
+			{
+				return null;
+			}
+			return Host.Play2D(clip, num, pitch);
+		}
+
+		private static void Play3D(AudioClip clip, Vector3 position, float volume, float pitch = 1f)
+		{
+			if (!(clip == null))
+			{
+				float num = volume * SfxVolume;
+				if (!(num <= 0.0001f))
+				{
+					Host.Play3D(clip, position, num, pitch);
+				}
+			}
+		}
+
+		private static void EnsureAkClips()
+		{
+			if (!_akLoaded)
+			{
+				_akLoaded = true;
+				_akShoot1 = Resources.Load<AudioClip>("Dawn/Weapons/AK47/Sounds/G_SHOOT_AK47_1");
+				_akShoot2 = Resources.Load<AudioClip>("Dawn/Weapons/AK47/Sounds/G_SHOOT_AK47_2");
+				_akReload = Resources.Load<AudioClip>("Dawn/Weapons/AK47/Sounds/G_RELOAD_AK47");
+				if (_akShoot1 == null || _akShoot2 == null)
+				{
+					Debug.LogWarning("[FpsSfx] AK47 枪声素材缺失，将使用程序化枪声兜底");
+				}
+			}
+		}
+
+		private static void EnsureDeagleClips()
+		{
+			if (!_deagleLoaded)
+			{
+				_deagleLoaded = true;
+				_deagle0 = Resources.Load<AudioClip>("Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE");
+				_deagle1 = Resources.Load<AudioClip>("Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE_1");
+				_deagle2 = Resources.Load<AudioClip>("Dawn/Weapons/DESERT/Sounds/G_SHOOT_DEAGLE_2");
+				_deagleReload = Resources.Load<AudioClip>("Dawn/Weapons/DESERT/Sounds/G_RELOAD_DEAGLE");
+			}
+		}
+
+		private static void EnsureKnifeClip()
+		{
+			if (!_knifeLoaded)
+			{
+				_knifeLoaded = true;
+				_knife = Resources.Load<AudioClip>("Dawn/Weapons/AK47/Sounds/KNIFE_ATTACK_AK47");
+			}
+		}
+
+		private static AudioClip CountdownTenClip()
+		{
+			if (!_countdownTenLoaded)
+			{
+				_countdownTenLoaded = true;
+				_countdownTen = Resources.Load<AudioClip>("Dawn/Sfx/10sec_countdown");
+				if (_countdownTen == null)
+				{
+					Debug.LogWarning("[FpsSfx] 倒计时音效缺失: Resources/Dawn/Sfx/10sec_countdown（已回退旧滴答音）");
+				}
+			}
+			return _countdownTen;
+		}
+
+		private static AudioClip FootstepLoopClip()
+		{
+			if (!_footstepLoopLoaded)
+			{
+				_footstepLoopLoaded = true;
+				_footstepLoop = Resources.Load<AudioClip>("Dawn/Sfx/footsteps-loop");
+				if (_footstepLoop == null)
+				{
+					Debug.LogWarning("[FpsSfx] 脚步音效缺失: Resources/Dawn/Sfx/footsteps-loop（已回退程序化脚步）");
+				}
+			}
+			return _footstepLoop;
+		}
+
+		private static AudioClip HelicopterClip()
+		{
+			if (!_helicopterLoaded)
+			{
+				_helicopterLoaded = true;
+				_helicopter = Resources.Load<AudioClip>("Dawn/Sfx/helicopterraw");
+				if (_helicopter == null)
+				{
+					Debug.LogWarning("[FpsSfx] 直升机音效缺失: Resources/Dawn/Sfx/helicopterraw（已回退旧补给箱提示音）");
+				}
+				else
+				{
+					Debug.Log(string.Format("[FpsSfx] ✅ 直升机音效已加载: {0}（{1:0.0}s，补给箱投放时 2D 播报）", "Dawn/Sfx/helicopterraw", _helicopter.length));
+				}
+			}
+			return _helicopter;
+		}
+
+		private static AudioClip PickAkShoot()
+		{
+			EnsureAkClips();
+			if (_akShoot1 == null && _akShoot2 == null)
+			{
+				return FallbackShot;
+			}
+			if (_akShoot1 == null)
+			{
+				return _akShoot2;
+			}
+			if (_akShoot2 == null)
+			{
+				return _akShoot1;
+			}
+			if (!(UnityEngine.Random.value < 0.5f))
+			{
+				return _akShoot2;
+			}
+			return _akShoot1;
+		}
+
+		private static AudioClip PickDeagleShoot()
+		{
+			EnsureDeagleClips();
+			AudioClip audioClip = UnityEngine.Random.Range(0, 3) switch
+			{
+				1 => _deagle1, 
+				0 => _deagle0, 
+				_ => _deagle2, 
+			};
+			if (audioClip != null)
+			{
+				return audioClip;
+			}
+			if (_deagle0 != null)
+			{
+				return _deagle0;
+			}
+			if (_deagle1 != null)
+			{
+				return _deagle1;
+			}
+			if (_deagle2 != null)
+			{
+				return _deagle2;
+			}
+			return FallbackShot;
+		}
+
+		private static AudioClip KnifeClip()
+		{
+			EnsureKnifeClip();
+			if (!(_knife != null))
+			{
+				return FallbackShot;
+			}
+			return _knife;
+		}
+
+		private static AudioClip ExplosionClip()
+		{
+			if (!_explosionLoaded)
+			{
+				_explosionLoaded = true;
+				_explosion = Resources.Load<AudioClip>("Dawn/Weapons/Throwables/Grenade_Mobile/Other/explosion_01");
+			}
+			if (!(_explosion != null))
+			{
+				return FallbackShot;
+			}
+			return _explosion;
+		}
+
+		private static AudioClip FootstepClip()
+		{
+			if (_footsteps == null)
+			{
+				_footsteps = new AudioClip[3];
+				for (int i = 0; i < _footsteps.Length; i++)
+				{
+					_footsteps[i] = BuildFootstep(i);
+				}
+			}
+			return _footsteps[UnityEngine.Random.Range(0, _footsteps.Length)];
+		}
+
+		private static AudioClip BuildFootstep(int variant)
+		{
+			float num = 0.14f + (float)variant * 0.012f;
+			int num2 = Mathf.Max(16, Mathf.RoundToInt(44100f * num));
+			float[] array = new float[num2];
+			System.Random random = new System.Random(7001 + variant * 131);
+			float num3 = 0f;
+			float num4 = 108f + (float)variant * 18f;
+			for (int i = 0; i < num2; i++)
+			{
+				float num5 = (float)i / 44100f;
+				float num6 = (float)(random.NextDouble() * 2.0 - 1.0);
+				num3 = num3 * 0.62f + num6 * 0.38f;
+				float num7 = num6 - num3;
+				float num8 = Mathf.Sin(MathF.PI * 2f * (num4 - 35f * num5) * num5);
+				float num9 = num3 * Mathf.Exp(-38f * num5);
+				float num10 = num7 * Mathf.Exp(-52f * num5);
+				float num11 = Mathf.Sin(MathF.PI * 2f * (900f + (float)variant * 120f) * num5) * Mathf.Exp(-70f * num5);
+				array[i] = num8 * Mathf.Exp(-26f * num5) * 0.5f + num9 * 0.55f + num10 * 0.8f + num11 * 0.35f;
+			}
+			NormalizeAndFade(array, 0.92f);
+			return MakeClip("FpsFootstep" + variant, array);
+		}
+
+		private static AudioClip BuildZombieDeath()
+		{
+			float num = 0.95f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			System.Random random = new System.Random(90210);
+			float num3 = 0f;
+			float num4 = 0f;
+			for (int i = 0; i < num2; i++)
+			{
+				float num5 = (float)i / 44100f;
+				float num6 = Mathf.Lerp(155f, 48f, Mathf.Clamp01(num5 / 0.7f));
+				num3 += MathF.PI * 2f * num6 / 44100f;
+				float num7 = Mathf.Sin(num3) * 0.6f + Mathf.Sin(num3 * 2.01f) * 0.25f + Mathf.Sin(num3 * 3.03f) * 0.12f;
+				float num8 = (float)(random.NextDouble() * 2.0 - 1.0);
+				num4 = num4 * 0.85f + num8 * 0.15f;
+				float num9 = num4 * (0.35f + 0.25f * Mathf.Sin(MathF.PI * 14f * num5));
+				float num10 = Mathf.Clamp01(num5 / 0.03f) * Mathf.Exp(-2.6f * num5);
+				array[i] = (num7 + num9) * num10 * 0.7f;
+			}
+			NormalizeAndFade(array, 0.8f);
+			return MakeClip("FpsZombieDeath", array);
+		}
+
+		private static AudioClip BuildInfection()
+		{
+			float num = 1.35f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			System.Random random = new System.Random(31337);
+			float num3 = 0f;
+			float num4 = 0f;
+			for (int i = 0; i < num2; i++)
+			{
+				float num5 = (float)i / 44100f;
+				float t = Mathf.Clamp01(num5 / num);
+				float num6 = Mathf.Lerp(760f, 90f, t) * (1f + 0.03f * Mathf.Sin(MathF.PI * 12f * num5));
+				num3 += MathF.PI * 2f * num6 / 44100f;
+				float num7 = Mathf.Sin(num3) * 0.45f + Mathf.Sin(num3 * 2.01f) * 0.18f;
+				float num8 = (float)(random.NextDouble() * 2.0 - 1.0);
+				num4 = num4 * 0.82f + num8 * 0.18f;
+				float num9 = num4 * 0.25f;
+				float num10 = Mathf.Sin(MathF.PI * 110f * num5) * Mathf.Exp(-4f * num5) * 0.5f;
+				float num11 = Mathf.Clamp01(num5 / 0.012f) * Mathf.Exp(-2.2f * num5);
+				array[i] = (num7 + num9 + num10) * num11;
+			}
+			NormalizeAndFade(array, 0.85f);
+			return MakeClip("FpsInfection", array);
+		}
+
+		private static AudioClip BuildCountdownTick()
+		{
+			float num = 0.09f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			for (int i = 0; i < num2; i++)
+			{
+				float num3 = (float)i / 44100f;
+				float num4 = Mathf.Clamp01(num3 / 0.003f) * Mathf.Exp(-38f * num3);
+				array[i] = Mathf.Sin(MathF.PI * 2100f * num3) * num4 * 0.7f;
+			}
+			FadeEdges(array);
+			return MakeClip("FpsCountdownTick", array);
+		}
+
+		private static AudioClip BuildCountdownFinal()
+		{
+			float num = 0.6f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			for (int i = 0; i < num2; i++)
+			{
+				float num3 = (float)i / 44100f;
+				float t = Mathf.Clamp01(num3 / num);
+				float num4 = Mathf.Lerp(600f, 1100f, t);
+				float num5 = 0.6f + 0.4f * Mathf.Sin(MathF.PI * 20f * num3);
+				float num6 = Mathf.Clamp01(num3 / 0.01f) * Mathf.Exp(-3f * num3);
+				array[i] = Mathf.Sin(MathF.PI * 2f * num4 * num3) * num5 * num6 * 0.75f;
+			}
+			FadeEdges(array);
+			return MakeClip("FpsCountdownFinal", array);
+		}
+
+		private static AudioClip BuildCrateSpawn()
+		{
+			float num = 0.9f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			for (int i = 0; i < num2; i++)
+			{
+				float num3 = (float)i / 44100f;
+				float num4;
+				float num5;
+				if (num3 < 0.3f)
+				{
+					num4 = 0f;
+					num5 = 880f;
+				}
+				else if (num3 < 0.6f)
+				{
+					num4 = 0.3f;
+					num5 = 1174.7f;
+				}
+				else
+				{
+					num4 = 0.6f;
+					num5 = 1568f;
+				}
+				float num6 = num3 - num4;
+				float num7 = Mathf.Clamp01(num6 / 0.005f) * Mathf.Exp(-6f * num6);
+				array[i] = (Mathf.Sin(MathF.PI * 2f * num5 * num3) + 0.3f * Mathf.Sin(MathF.PI * 2f * num5 * 2f * num3)) * num7 * 0.38f;
+			}
+			FadeEdges(array);
+			return MakeClip("FpsCrateSpawn", array);
+		}
+
+		private static AudioClip BuildWhoosh()
+		{
+			float num = 0.3f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			System.Random random = new System.Random(4242);
+			float num3 = 0f;
+			for (int i = 0; i < num2; i++)
+			{
+				float num4 = (float)i / 44100f;
+				float num5 = (float)(random.NextDouble() * 2.0 - 1.0);
+				num3 = num3 * 0.88f + num5 * 0.12f;
+				float num6 = Mathf.Sin(MathF.PI * Mathf.Clamp01(num4 / num));
+				array[i] = num3 * num6 * 0.9f;
+			}
+			NormalizeAndFade(array, 0.85f);
+			return MakeClip("FpsWhoosh", array);
+		}
+
+		private static AudioClip BuildFallbackShot()
+		{
+			float num = 0.22f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			System.Random random = new System.Random(8080);
+			float num3 = 0f;
+			for (int i = 0; i < num2; i++)
+			{
+				float num4 = (float)i / 44100f;
+				float num5 = (float)(random.NextDouble() * 2.0 - 1.0);
+				num3 = num3 * 0.6f + num5 * 0.4f;
+				float num6 = num3 * Mathf.Exp(-18f * num4);
+				float num7 = Mathf.Sin(MathF.PI * 2f * (95f - 180f * num4) * num4) * Mathf.Exp(-14f * num4);
+				array[i] = num6 * 0.8f + num7 * 0.5f;
+			}
+			NormalizeAndFade(array, 0.9f);
+			return MakeClip("FpsFallbackShot", array);
+		}
+
+		private static AudioClip BuildWeaponSwitch()
+		{
+			float num = 0.26f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			System.Random random = new System.Random(24680);
+			float num3 = 0f;
+			for (int i = 0; i < num2; i++)
+			{
+				float num4 = (float)i / 44100f;
+				float num5 = (float)(random.NextDouble() * 2.0 - 1.0);
+				num3 = num3 * 0.72f + num5 * 0.28f;
+				float num6 = num5 - num3;
+				float num7 = num6 * Mathf.Exp(-60f * num4) * 0.9f + Mathf.Sin(MathF.PI * 4200f * num4) * Mathf.Exp(-55f * num4) * 0.5f;
+				float num8 = num4 - 0.1f;
+				float num9 = 0f;
+				if (num8 >= 0f)
+				{
+					num9 = num6 * Mathf.Exp(-55f * num8) * 0.85f + Mathf.Sin(MathF.PI * 5300f * num8) * Mathf.Exp(-48f * num8) * 0.45f;
+				}
+				float num10 = num3 * 0.12f * Mathf.Sin(MathF.PI * Mathf.Clamp01(num4 / num));
+				array[i] = num7 + num9 + num10;
+			}
+			NormalizeAndFade(array, 0.85f);
+			return MakeClip("FpsWeaponSwitch", array);
+		}
+
+		private static AudioClip BuildLevelUp()
+		{
+			float num = 0.68f;
+			int num2 = Mathf.RoundToInt(44100f * num);
+			float[] array = new float[num2];
+			float[] array2 = new float[4] { 0f, 0.1f, 0.2f, 0.32f };
+			float[] array3 = new float[4] { 523.25f, 659.25f, 783.99f, 1046.5f };
+			for (int i = 0; i < array2.Length; i++)
+			{
+				float num3 = array2[i];
+				float num4 = array3[i];
+				int num5 = Mathf.RoundToInt(num3 * 44100f);
+				float num6 = ((i == array2.Length - 1) ? 4.2f : 7f);
+				for (int j = num5; j < num2; j++)
+				{
+					float num7 = (float)(j - num5) / 44100f;
+					float num8 = Mathf.Min(1f, num7 / 0.008f) * Mathf.Exp((0f - num6) * num7);
+					float num9 = Mathf.Sin(MathF.PI * 2f * num4 * num7) + 0.28f * Mathf.Sin(MathF.PI * 2f * num4 * 2f * num7) + 0.1f * Mathf.Sin(MathF.PI * 2f * num4 * 3f * num7);
+					array[j] += num9 * num8 * 0.55f;
+				}
+			}
+			NormalizeAndFade(array, 0.75f);
+			return MakeClip("FpsLevelUp", array);
+		}
+
+		private static AudioClip MakeClip(string name, float[] data)
+		{
+			AudioClip audioClip = AudioClip.Create(name, data.Length, 1, 44100, stream: false);
+			audioClip.SetData(data, 0);
+			return audioClip;
+		}
+
+		private static void NormalizeAndFade(float[] data, float peak)
+		{
+			float num = 0.0001f;
+			for (int i = 0; i < data.Length; i++)
+			{
+				float num2 = Mathf.Abs(data[i]);
+				if (num2 > num)
+				{
+					num = num2;
+				}
+			}
+			float num3 = peak / num;
+			for (int j = 0; j < data.Length; j++)
+			{
+				data[j] = Mathf.Clamp(data[j] * num3, -1f, 1f);
+			}
+			FadeEdges(data);
+		}
+
+		private static void FadeEdges(float[] data)
+		{
+			int num = Mathf.Min(Mathf.RoundToInt(88.200005f), data.Length / 4);
+			for (int i = 0; i < num; i++)
+			{
+				float num2 = (float)i / (float)num;
+				data[i] *= num2;
+				data[data.Length - 1 - i] *= num2;
+			}
+		}
+	}
 }

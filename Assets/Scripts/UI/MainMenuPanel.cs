@@ -1,267 +1,218 @@
-/**
- * MainMenuPanel.cs
- * ------------------------------------------------------
- * 主菜单 —— 游戏启动后看到的第一个界面
- *
- * 关键设计：
- *   - **自动构建 UI**：运行时如果所有 Button/TMP_Text 字段都是 null（动态创建时），
- *     自动用纯代码（Unity 原生 uGUI）构建完整的主菜单，不依赖任何预制体或 Editor 配置
- *   - **支持两种模式**：Editor 里手工拖预制体 → 用 Inspector 字段；
- *     运行时动态创建 → 走 AutoBuildMenu()
- */
-
-using UnityEngine;
-using UnityEngine.UI;
-using UnityEngine.EventSystems;
 using Dawn.Core;
-using Dawn.Settings;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace Dawn.UI
 {
-    public class MainMenuPanel : UIPanel
-    {
-        // ================================================================
-        // Inspector 字段（可选 —— 如果有预制体就拖进来；没有也能跑）
-        // ================================================================
+	public class MainMenuPanel : UIPanel
+	{
+		[Header("按钮（可选，留空则自动创建）")]
+		public Button btnNewGame;
 
-        [Header("按钮（可选，留空则自动创建）")]
-        public Button btnNewGame;
-        public Button btnSettings;
-        public Button btnQuit;
+		public Button btnSettings;
 
-        [Header("标题（可选）")]
-        public Text titleText;
-        public Text versionText;
+		public Button btnQuit;
 
-        private void Reset()
-        {
-            layer = PanelLayer.MainMenu;
-        }
+		[Header("标题（可选）")]
+		public Text titleText;
 
-        // ================================================================
-        // 基类钩子
-        // ================================================================
+		public Text versionText;
 
-        protected override void OnPanelOpened()
-        {
-            Debug.Log("[MainMenuPanel] OnPanelOpened() 被调用了！Panel GO=" + gameObject.name);
+		private void Reset()
+		{
+			layer = PanelLayer.MainMenu;
+		}
 
-            // 【2026-12-06】主菜单必须永远可见鼠标 —— 无条件复位光标仲裁状态，
-            // 防止任何异常退出路径残留"游玩锁定"或面板解锁申请
-            CursorManager.ResetToMenu();
+		protected override void OnPanelOpened()
+		{
+			Debug.Log("[MainMenuPanel] OnPanelOpened() 被调用了！Panel GO=" + base.gameObject.name);
+			CursorManager.ResetToMenu();
+			if (GameManager.Instance == null)
+			{
+				new GameObject("[GameManager]").AddComponent<GameManager>();
+				Debug.Log("[MainMenuPanel] 补创建 GameManager");
+			}
+			bool flag = btnNewGame == null && btnSettings == null && btnQuit == null;
+			Debug.Log($"[MainMenuPanel] allNull={flag}  btnNewGame={btnNewGame != null}  Canvas.GetComponentInParent<Canvas>()={GetComponentInParent<Canvas>() != null}");
+			if (flag)
+			{
+				Debug.Log("[MainMenuPanel] >>> 触发 AutoBuildMenu()");
+				AutoBuildMenu();
+			}
+			if (btnNewGame != null)
+			{
+				btnNewGame.onClick.AddListener(OnNewGame);
+				Debug.Log("[MainMenuPanel] btnNewGame 绑定成功");
+			}
+			if (btnSettings != null)
+			{
+				btnSettings.onClick.AddListener(OnSettings);
+			}
+			if (btnQuit != null)
+			{
+				btnQuit.onClick.AddListener(OnQuit);
+			}
+			if (titleText != null)
+			{
+				titleText.text = "曙光";
+				titleText.fontSize = 96;
+				titleText.fontStyle = FontStyle.Bold;
+				titleText.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 128f);
+			}
+			if (versionText != null)
+			{
+				versionText.text = "v1.2.5";
+			}
+			if (GameManager.Instance != null)
+			{
+				GameManager.Instance.ChangeState(GameState.Menu);
+			}
+			Button button = ((btnNewGame != null) ? btnNewGame : ((btnSettings != null) ? btnSettings : btnQuit));
+			if (button != null && EventSystem.current != null)
+			{
+				button.Select();
+			}
+			Debug.Log("[MainMenuPanel] ✅ 主菜单已打开（UI 构建完成）");
+		}
 
-            // 1. 确保 GameManager 存在
-            if (GameManager.Instance == null)
-            {
-                var go = new GameObject("[GameManager]");
-                go.AddComponent<GameManager>();
-                Debug.Log("[MainMenuPanel] 补创建 GameManager");
-            }
+		protected override void OnPanelClosed()
+		{
+			if (btnNewGame != null)
+			{
+				btnNewGame.onClick.RemoveAllListeners();
+			}
+			if (btnSettings != null)
+			{
+				btnSettings.onClick.RemoveAllListeners();
+			}
+			if (btnQuit != null)
+			{
+				btnQuit.onClick.RemoveAllListeners();
+			}
+		}
 
-            // 2. 如果所有按钮都是 null → 自动构建 UI（运行时动态创建场景的情况）
-            bool allNull = btnNewGame == null && btnSettings == null && btnQuit == null;
-            Debug.Log($"[MainMenuPanel] allNull={allNull}  btnNewGame={btnNewGame != null}  Canvas.GetComponentInParent<Canvas>()={GetComponentInParent<Canvas>() != null}");
+		private void AutoBuildMenu()
+		{
+			Debug.Log("[MainMenuPanel] 开始自动构建 UI...");
+			GameObject gameObject = base.gameObject;
+			RectTransform rectTransform = gameObject.GetComponent<RectTransform>();
+			if (rectTransform == null)
+			{
+				rectTransform = gameObject.AddComponent<RectTransform>();
+			}
+			rectTransform.anchorMin = Vector2.zero;
+			rectTransform.anchorMax = Vector2.one;
+			rectTransform.offsetMin = Vector2.zero;
+			rectTransform.offsetMax = Vector2.zero;
+			CreateBackground(rectTransform);
+			titleText = CreateLabel(gameObject.transform, "曙光", new Vector2(0.5f, 0.82f), 96, TextAnchor.MiddleCenter, Color.white);
+			string[] array = new string[3] { "开始新游戏", "设置", "退出" };
+			float num = 0.55f;
+			float num2 = 0.08f;
+			Button[] array2 = new Button[array.Length];
+			for (int i = 0; i < array.Length; i++)
+			{
+				array2[i] = CreateButton(anchorPos: new Vector2(0.5f, num - (float)i * num2), parent: gameObject.transform, text: array[i]);
+			}
+			btnNewGame = array2[0];
+			btnSettings = array2[1];
+			btnQuit = array2[2];
+			versionText = CreateLabel(gameObject.transform, "v1.2.5", new Vector2(0.5f, 0.03f), 14, TextAnchor.MiddleCenter, new Color(0.5f, 0.5f, 0.5f));
+			for (int j = 0; j < array2.Length; j++)
+			{
+				Navigation navigation = default(Navigation);
+				navigation.mode = Navigation.Mode.Explicit;
+				navigation.selectOnUp = ((j > 0) ? array2[j - 1] : null);
+				navigation.selectOnDown = ((j < array2.Length - 1) ? array2[j + 1] : null);
+				navigation.selectOnLeft = array2[j];
+				navigation.selectOnRight = array2[j];
+				Navigation navigation2 = navigation;
+				array2[j].navigation = navigation2;
+			}
+			Debug.Log("[MainMenuPanel] UI 自动构建完成（3 按钮 + 2 文字标签）");
+		}
 
-            if (allNull)
-            {
-                Debug.Log("[MainMenuPanel] >>> 触发 AutoBuildMenu()");
-                AutoBuildMenu();
-            }
+		private Button CreateButton(Transform parent, string text, Vector2 anchorPos)
+		{
+			GameObject gameObject = new GameObject("Btn_" + text, typeof(RectTransform), typeof(Image), typeof(Button));
+			gameObject.transform.SetParent(parent, worldPositionStays: false);
+			RectTransform component = gameObject.GetComponent<RectTransform>();
+			component.anchorMin = anchorPos;
+			component.anchorMax = anchorPos;
+			component.sizeDelta = new Vector2(280f, 56f);
+			component.anchoredPosition = Vector2.zero;
+			gameObject.GetComponent<Image>().color = new Color(0.15f, 0.15f, 0.18f, 0.95f);
+			Button component2 = gameObject.GetComponent<Button>();
+			component2.transition = Selectable.Transition.ColorTint;
+			ColorBlock colors = component2.colors;
+			colors.normalColor = Color.white;
+			colors.highlightedColor = new Color(0.3f, 0.6f, 1f, 1f);
+			colors.pressedColor = new Color(0.2f, 0.5f, 0.9f, 1f);
+			colors.selectedColor = new Color(0.3f, 0.6f, 1f, 1f);
+			component2.colors = colors;
+			GameObject obj = new GameObject("Label", typeof(RectTransform), typeof(Text));
+			obj.transform.SetParent(gameObject.transform, worldPositionStays: false);
+			RectTransform component3 = obj.GetComponent<RectTransform>();
+			component3.anchorMin = Vector2.zero;
+			component3.anchorMax = Vector2.one;
+			component3.offsetMin = Vector2.zero;
+			component3.offsetMax = Vector2.zero;
+			Text component4 = obj.GetComponent<Text>();
+			component4.text = text;
+			component4.alignment = TextAnchor.MiddleCenter;
+			component4.fontSize = 22;
+			component4.color = Color.white;
+			component4.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+			return component2;
+		}
 
-            // 3. 绑定按钮事件
-            if (btnNewGame != null)      { btnNewGame.onClick.AddListener(OnNewGame); Debug.Log("[MainMenuPanel] btnNewGame 绑定成功"); }
-            if (btnSettings != null)     btnSettings.onClick.AddListener(OnSettings);
-            if (btnQuit != null)         btnQuit.onClick.AddListener(OnQuit);
+		private Text CreateLabel(Transform parent, string text, Vector2 anchorPos, int fontSize, TextAnchor anchor, Color color)
+		{
+			GameObject obj = new GameObject("Label_" + text, typeof(RectTransform), typeof(Text));
+			obj.transform.SetParent(parent, worldPositionStays: false);
+			RectTransform component = obj.GetComponent<RectTransform>();
+			component.anchorMin = anchorPos;
+			component.anchorMax = anchorPos;
+			component.sizeDelta = new Vector2(800f, 40f);
+			component.anchoredPosition = Vector2.zero;
+			Text component2 = obj.GetComponent<Text>();
+			component2.text = text;
+			component2.alignment = anchor;
+			component2.fontSize = fontSize;
+			component2.color = color;
+			component2.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+			return component2;
+		}
 
-            // 4. 设置文字
-            if (titleText != null)
-            {
-                titleText.text = "曙光";
-                titleText.fontSize = 96;
-                titleText.fontStyle = FontStyle.Bold;
-                titleText.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 128f);
-            }
-            if (versionText != null) versionText.text = $"v{Application.version}";
+		private void CreateBackground(RectTransform parent)
+		{
+			GameObject obj = new GameObject("Background", typeof(RectTransform), typeof(Image));
+			obj.transform.SetParent(parent, worldPositionStays: false);
+			RectTransform component = obj.GetComponent<RectTransform>();
+			component.anchorMin = Vector2.zero;
+			component.anchorMax = Vector2.one;
+			component.offsetMin = Vector2.zero;
+			component.offsetMax = Vector2.zero;
+			obj.GetComponent<Image>().color = new Color(0.05f, 0.05f, 0.08f, 1f);
+			obj.transform.SetAsFirstSibling();
+		}
 
-            // 5. GameState 设为 Menu
-            if (GameManager.Instance != null) GameManager.Instance.ChangeState(GameState.Menu);
+		protected virtual void OnNewGame()
+		{
+			UIManager.Instance.OpenPanel<FpsRoomPanel>();
+		}
 
-            // 6. 焦点导航 —— 手柄支持
-            var firstBtn = btnNewGame != null ? btnNewGame : (btnSettings != null ? btnSettings : btnQuit);
-            if (firstBtn != null && EventSystem.current != null)
-            {
-                firstBtn.Select();
-            }
+		protected virtual void OnSettings()
+		{
+			Debug.Log("[MainMenuPanel] 打开设置");
+			UIManager.Instance.OpenPanel<SettingsPanel>();
+		}
 
-            Debug.Log("[MainMenuPanel] ✅ 主菜单已打开（UI 构建完成）");
-        }
-
-        protected override void OnPanelClosed()
-        {
-            if (btnNewGame != null)      btnNewGame.onClick.RemoveAllListeners();
-            if (btnSettings != null)     btnSettings.onClick.RemoveAllListeners();
-            if (btnQuit != null)         btnQuit.onClick.RemoveAllListeners();
-        }
-
-        // ================================================================
-        // 🧱 自动构建主菜单 UI（纯代码，零预制体依赖）
-        // ================================================================
-        private void AutoBuildMenu()
-        {
-            Debug.Log("[MainMenuPanel] 开始自动构建 UI...");
-
-            var panelGo = gameObject;
-            var rootRect = panelGo.GetComponent<RectTransform>();
-            if (rootRect == null) rootRect = panelGo.AddComponent<RectTransform>();
-            rootRect.anchorMin = Vector2.zero;
-            rootRect.anchorMax = Vector2.one;
-            rootRect.offsetMin = Vector2.zero;
-            rootRect.offsetMax = Vector2.zero;
-
-            // --- 背景（深色半透明） ---
-            CreateBackground(rootRect);
-
-            // --- 标题 ---
-            titleText = CreateLabel(panelGo.transform, "曙光", new Vector2(0.5f, 0.82f), 96, TextAnchor.MiddleCenter, Color.white);
-
-            // --- 按钮列表：开始新游戏进入房间设置 ---
-            var buttons = new[] { "开始新游戏", "设置", "退出" };
-            float btnStartY = 0.55f;
-            float btnSpacing = 0.08f;
-            var allBtns = new Button[buttons.Length];
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                var pos = new Vector2(0.5f, btnStartY - i * btnSpacing);
-                allBtns[i] = CreateButton(panelGo.transform, buttons[i], pos);
-            }
-            btnNewGame = allBtns[0];
-            btnSettings = allBtns[1];
-            btnQuit = allBtns[2];
-
-            // --- 版本号 ---
-            versionText = CreateLabel(panelGo.transform, $"v{Application.version}", new Vector2(0.5f, 0.03f), 14, TextAnchor.MiddleCenter, new Color(0.5f, 0.5f, 0.5f));
-
-            // 键盘/手柄导航
-            for (int i = 0; i < allBtns.Length; i++)
-            {
-                var nav = new Navigation
-                {
-                    mode = Navigation.Mode.Explicit,
-                    selectOnUp = i > 0 ? allBtns[i - 1] : null,
-                    selectOnDown = i < allBtns.Length - 1 ? allBtns[i + 1] : null,
-                    selectOnLeft = allBtns[i],
-                    selectOnRight = allBtns[i]
-                };
-                allBtns[i].navigation = nav;
-            }
-
-            Debug.Log("[MainMenuPanel] UI 自动构建完成（3 按钮 + 2 文字标签）");
-        }
-
-        // --- 工具方法：创建按钮 ---
-        private Button CreateButton(Transform parent, string text, Vector2 anchorPos)
-        {
-            var go = new GameObject($"Btn_{text}", typeof(RectTransform), typeof(Image), typeof(Button));
-            go.transform.SetParent(parent, false);
-
-            var rt = go.GetComponent<RectTransform>();
-            rt.anchorMin = anchorPos;
-            rt.anchorMax = anchorPos;
-            rt.sizeDelta = new Vector2(280, 56);
-            rt.anchoredPosition = Vector2.zero;
-
-            // 按钮背景（浅灰）
-            var img = go.GetComponent<Image>();
-            img.color = new Color(0.15f, 0.15f, 0.18f, 0.95f);
-
-            // 按钮 Transition（颜色淡入淡出）
-            var btn = go.GetComponent<Button>();
-            btn.transition = Selectable.Transition.ColorTint;
-            var colors = btn.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(0.3f, 0.6f, 1f, 1f);
-            colors.pressedColor = new Color(0.2f, 0.5f, 0.9f, 1f);
-            colors.selectedColor = new Color(0.3f, 0.6f, 1f, 1f);
-            btn.colors = colors;
-
-            // 按钮文字
-            var textGo = new GameObject("Label", typeof(RectTransform), typeof(Text));
-            textGo.transform.SetParent(go.transform, false);
-            var textRt = textGo.GetComponent<RectTransform>();
-            textRt.anchorMin = Vector2.zero;
-            textRt.anchorMax = Vector2.one;
-            textRt.offsetMin = Vector2.zero;
-            textRt.offsetMax = Vector2.zero;
-            var txt = textGo.GetComponent<Text>();
-            txt.text = text;
-            txt.alignment = TextAnchor.MiddleCenter;
-            txt.fontSize = 22;
-            txt.color = Color.white;
-            txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-
-            return btn;
-        }
-
-        // --- 工具方法：创建文字标签 ---
-        private Text CreateLabel(Transform parent, string text, Vector2 anchorPos, int fontSize, TextAnchor anchor, Color color)
-        {
-            var go = new GameObject("Label_" + text, typeof(RectTransform), typeof(Text));
-            go.transform.SetParent(parent, false);
-
-            var rt = go.GetComponent<RectTransform>();
-            rt.anchorMin = anchorPos;
-            rt.anchorMax = anchorPos;
-            rt.sizeDelta = new Vector2(800, 40);
-            rt.anchoredPosition = Vector2.zero;
-
-            var txt = go.GetComponent<Text>();
-            txt.text = text;
-            txt.alignment = anchor;
-            txt.fontSize = fontSize;
-            txt.color = color;
-            txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-
-            return txt;
-        }
-
-        // --- 工具方法：创建背景 ---
-        private void CreateBackground(RectTransform parent)
-        {
-            var go = new GameObject("Background", typeof(RectTransform), typeof(Image));
-            go.transform.SetParent(parent, false);
-            var rt = go.GetComponent<RectTransform>();
-            rt.anchorMin = Vector2.zero;
-            rt.anchorMax = Vector2.one;
-            rt.offsetMin = Vector2.zero;
-            rt.offsetMax = Vector2.zero;
-            var img = go.GetComponent<Image>();
-            img.color = new Color(0.05f, 0.05f, 0.08f, 1f);  // 深色背景
-            go.transform.SetAsFirstSibling();
-        }
-
-        // ================================================================
-        // 按钮事件
-        // ================================================================
-
-        protected virtual void OnNewGame()
-        {
-            UIManager.Instance.OpenPanel<FpsRoomPanel>();
-        }
-
-        protected virtual void OnSettings()
-        {
-            Debug.Log("[MainMenuPanel] 打开设置");
-            UIManager.Instance.OpenPanel<SettingsPanel>();
-        }
-
-        protected virtual void OnQuit()
-        {
-            Debug.Log("[MainMenuPanel] 退出游戏");
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#else
-            Application.Quit();
-#endif
-        }
-    }
+		protected virtual void OnQuit()
+		{
+			Debug.Log("[MainMenuPanel] 退出游戏");
+			Application.Quit();
+		}
+	}
 }

@@ -1,0 +1,73 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 141e4bc2f7e4439f8063a2f746f5ac7a, type: 3}
+  m_Name: M3
+  m_EditorClassIdentifier:
+  weaponId: M3
+  displayName: M3
+  weaponKind: 3
+  throwKind: 0
+  worldPrefab: {fileID: 0}
+  viewPrefab: {fileID: 0}
+  weaponIcon: {fileID: 0}
+  description:
+  viewPrefabResourcePath:
+  animatorControllerPath:
+  avatarPath:
+  gunMeshName:
+  dropModelLength: 0
+  baseDamage: 24
+  fireRate: 1.1
+  magazineSize: 7
+  maxReserveAmmo: 28
+  reloadTime: 2.4
+  fireMode: 1
+  burstCount: 3
+  isMelee: 0
+  meleeRange: 2
+  pelletCount: 8
+  spreadDeg: 3.5
+  ballisticType: 0
+  bulletSpeed: 100
+  gravityScale: 0
+  baseSpread: 0
+  moveSpread: 0
+  recoilVertical: 4
+  recoilHorizontal: 1
+  recoilRecovery: 3
+  damageFalloffStart: 10
+  damageFalloffEnd: 25
+  minDamageMultiplier: 0.3
+  headshotMultiplier: 2
+  limbMultiplier: 0.6
+  penetrationLevel: 1
+  enableADS: 1
+  adsFOV: 50
+  adsTime: 0.2
+  adsSpreadMultiplier: 0.75
+  adsMoveSpeedPenalty: 0.2
+  knockbackType: 3
+  knockbackForce: 1.2
+  airBorneMultiplier: 2.6
+  hitStopDuration: 0.08
+  hitSlowFactor: 0.55
+  hitSlowDuration: 0.6
+  fireSound: {fileID: 0}
+  reloadSound: {fileID: 0}
+  muzzleFlashPrefab: {fileID: 0}
+  hitEffectPrefab: {fileID: 0}
+  cameraShake:
+    duration: 0.2
+    magnitude: 0
+  bulletEffect: {fileID: 11400000, guid: 9983ebb6a9e7ae24f84a9ef0f8fecc53, type: 2}
+  skillData: {fileID: 0}
+  attachments: []

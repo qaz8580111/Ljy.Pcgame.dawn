@@ -147,6 +147,8 @@ Assets/**/*.meta
 !/Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity.meta
 
 # BSP 转换中间数据、地图渲染资产及工作截图留本地。
+# DawnRecovery~ 为地图恢复用的中间产物（meshes.bin / scene.json 等，约 34MB），Unity 自身忽略带 ~ 的目录，但不纳入版本库。
+/Assets/Editor/DawnRecovery~/
 /Assets/Stories/Dawn/Maps/Dust/Data/
 /Assets/Stories/Dawn/Maps/Dust/Generated/Materials/
 /Assets/Stories/Dawn/Maps/Dust/Gibs/
