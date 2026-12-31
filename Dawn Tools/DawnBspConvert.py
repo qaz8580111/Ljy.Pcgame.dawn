@@ -8,7 +8,7 @@ import shutil
 import struct
 import zlib
 
-DISPLAY_NAMES = {'cf_area13': '13\u53f7\u5730\u533a', 'cs_assault_1337': '72\u8857\u4ed3\u5e93', 'cs_italy': '\u610f\u5927\u5229\u5c0f\u9547'}
+DISPLAY_NAMES = {'cf_area13': '13\u53f7\u5730\u533a', 'cs_assault_1337': '72\u8857\u4ed3\u5e93', 'cs_italy': '\u610f\u5927\u5229\u5c0f\u9547', 'zm_assault_2014_beta': '\u751f\u5316\u4ed3\u5e93 2014', 'zm_italy_v3': '\u751f\u5316\u610f\u5927\u5229 v3', 'zm_zod_dust': 'ZOD \u6c99\u6f20'}
 ATLAS = 1024
 PAD = 2
 

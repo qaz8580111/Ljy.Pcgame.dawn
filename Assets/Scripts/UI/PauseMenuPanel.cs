@@ -142,7 +142,12 @@ namespace Dawn.UI
 
 		protected virtual void OnQuit()
 		{
+			Debug.Log("[PauseMenuPanel] 退出游戏");
+#if UNITY_EDITOR
+			UnityEditor.EditorApplication.isPlaying = false;
+#else
 			Application.Quit();
+#endif
 		}
 
 		private void AutoBuildUI()

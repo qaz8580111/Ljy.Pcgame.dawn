@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "cn.tuanjie.codely.bridge": "1.0.100",
     "com.unity.ai.navigation": "1.1.6",
     "com.unity.cinemachine": "2.10.3",
     "com.unity.formats.fbx": "4.2.1",
@@ -8,7 +9,7 @@
     "com.unity.inputsystem": "1.14.4-t1",
     "com.unity.render-pipelines.universal": "14.2.0-t1",
     "com.unity.textmeshpro": "3.0.9",
-    "com.unity.timeline": "1.8.9-t1",
+    "com.unity.timeline": "1.8.13-t1",
     "com.unity.ugui": "1.0.0",
     "com.unity.modules.animation": "1.0.0",
     "com.unity.modules.audio": "1.0.0",
@@ -23,6 +24,6 @@
     "com.unity.modules.unityanalytics": "1.0.0",
     "com.unity.modules.unitywebrequest": "1.0.0",
     "com.unity.modules.video": "1.0.0",
-    "cn.tuanjie.codely.bridge": "1.0.88"
+    "cn.tuanjie.ai.generators": "file:../.codely-cli/extensions/TJGenerators/Packages/cn.tuanjie.ai.generators"
   }
 }

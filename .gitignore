@@ -157,3 +157,13 @@ Assets/**/*.meta
 /Assets/Stories/Dawn/Maps/Dust/Textures/
 /.screenshots/
 运行调试.bat
+/曙光.lnk
+
+# ================= 本地大体积资源 / 生成产物（不入库，留本地） =================
+# MDL 导入生成的模型网格资产（Art 目录整体留本地）
+/Assets/Stories/Dawn/Art/
+# GoldSrc 地图 BSP 生成的网格资产（仅保留 BspAtlas.shader 等代码文件）
+/Assets/Stories/Dawn/Maps/GoldSrc/*/_DawnBspGenerated/*.asset
+# MdlInspect 工具构建产物
+/Dawn Tools/MdlInspect/bin/
+/Dawn Tools/MdlInspect/obj/

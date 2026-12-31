@@ -55,16 +55,17 @@ public static class DawnBspSceneImport
     private const float WallFrontInset = 0.00001f;
     private const float WallBoxDepth = WallDepth - WallFrontInset;
     private const float PlaneTolerance = 0.00015f;
-    private static readonly string[] BatchIds = { "cf_area13", "cs_assault_1337", "cs_italy" };
+    private static readonly string[] BatchIds = { "zm_assault_2014_beta", "zm_italy_v3", "zm_zod_dust" };
 
     // 逐图进入真实 Play 对局；不用改正式场景清单或房间地图池。
     // 只在三张地图完成 Play 门控后执行，把已验收场景加入构建清单。
     public static void InstallVerifiedScenes()
     {
         var scenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
+        scenes.RemoveAll(scene => scene == null || string.IsNullOrEmpty(scene.path) ||
+            AssetDatabase.LoadAssetAtPath<SceneAsset>(scene.path) == null);
         foreach (var map in Dawn.Gameplay.FPS.FpsRoomConfig.Maps)
         {
-            if (map.sceneId == Dawn.Gameplay.FPS.FpsRoomConfig.DustSceneId) continue;
             var path = $"{Maps}/{map.sceneId}/{map.sceneId}.unity";
             Require(AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null, "找不到已验收场景: " + path);
             int index = scenes.FindIndex(scene => scene.path == path);

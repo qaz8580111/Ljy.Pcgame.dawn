@@ -191,3 +191,33 @@ Warmup 保护：Warmup 期间佣兵不可被伤害（`TakeDamage` 屏蔽，Battl
   - 普通级僵尸（无 G 技能）与人类形态自动隐藏。
 
 验证：人类形态看不到 G 技能块；感染成进化级/母体后左下出现“狂暴疾行 G”，按 G 后图标变灰并逐秒倒数 15→0，生效 5 秒内变绿倒数；击杀人类使士气 >100% 时顶部文字变为橙红并显示对应伤害倍率。
+
+### 9. 佣兵动作扩展：开枪 / 换弹 / 下蹲 / 跳跃（2026-12-31 追加）
+
+> 模型解析、回退掩码、状态名契约与验证方法见 `Docs/模型规范及导入指南.md` §4，本节只记改动与验收。
+
+- **多混合动画解析**：`DawnMdlReader.TryGetAnimatedValue` 增加 `blend` 参数。`numblends > 1` 的序列在 `animindex` 处连续存放 `numblends` 份「每骨骼 12 字节偏移表」，第 k 份基址 = `animindex + k * numbones * 12`，表内偏移相对本表基址。`ref_shoot_*` 等 9 blend 是瞄准朝向采样，取 **blend 4（正前方）**。
+- **分部位回退**：`ComputeFramePose` / `CreateClip` 增加 `blend`、`forceFallbackMask`（`FallbackArms=1`、`FallbackLegs=2`、`FallbackRoot=4`）。
+  - `Walk` / `Jump` 手臂强制取 `idle1`（HD 模型的 walk 手臂通道≈0，即 rest T-pose，不是缺通道）；
+  - `ref_*` / `crouch_shoot` / `crouch_reload` 的腿 + 根骨强制取 `idle1` / `crouch_idle`（否则换弹片段腿抽筋、根骨高度不一致）。
+- **Arch 状态机扩展**（`Person-Loco.controller`，默认 `Idle`，保留 `Walk` 浮点参数）：新增 `CrouchIdle`（`crouch_idle`）、`CrouchWalk`（`crouchrun`）、`Shoot`（`ref_shoot_ak47` blend 4）、`Reload`（`ref_reload_ak47`）、`CrouchShoot`、`CrouchReload`；原 `Idle / Walk / Jump` 保留。各片段裁切参数见指南 §4.3。
+- **MercAIController 动作驱动**：
+  - 开枪：`FireAt` 中 `ConsumeShot()` 后写 `_shotSerial++`、`_shotAnimUntil = Time.time + 0.17f`；`UpdateBodyAnimation` 在窗口内切 `Shoot` / `CrouchShoot`（每次新射击重置片段）。
+  - 换弹：`ActiveGun.IsReloading` 时切 `Reload` / `CrouchReload`，`_anim.speed = clamp(3 / ReloadTime, 0.8, 2.2)` 对齐换弹计时；移动中让位给 `Walk` / `CrouchWalk`。
+  - 下蹲：目标可见且（正在换弹 或 当前静止）→ 蹲姿（`_crouchHoldUntil` 滞回 1.1s），一旦移动立即解除；蹲姿待机/行走用 `CrouchIdle` / `CrouchWalk`。
+  - 跳跃：沿用 `BeginHop` 的 `Jump`，新增 `_anim.speed = 2f`（2.0s 片段压缩覆盖 0.45s 起跳）；落地由 `UpdateHop` 清 `_animState` 自动切回。
+  - 所有状态切换前 `HasState` 校验，老预制体回退 `Idle` / `Walk`。
+
+| 修改 | 文件 |
+|---|---|
+| 多混合读取 + blend 参数 | `Assets/Editor/DawnMdlReader.cs` |
+| 回退掩码 / 9 个佣兵片段 / 控制器 | `Assets/Editor/DawnMdlImporter.cs`（BuildPerson） |
+| 佣兵状态驱动 | `Assets/Scripts/Gameplay/FPS/MercAIController.cs`（UpdateBodyAnimation / BeginHop / FireAt） |
+| 生成资源 | `Assets/Resources/dawn/Characters/{Arch.prefab,Person-Loco.controller}`、`Assets/Stories/Dawn/Art/Models/Arch/Animations/*.anim` |
+
+### 验证要点
+
+1. 离线姿态图（Temp/poses）：Idle 持枪站姿；Walk 迈步且双臂持枪（非 T-pose）；CrouchIdle / CrouchWalk 屈膝降低；Reload / CrouchReload 在 0.6s 处低头看枪、左手下探；Jump 0.2s 蓄力、0.9s 腾空收腿。
+2. 骨架数值：CrouchReload 骨盆高度与 CrouchIdle 一致（≈ -0.83）、脚部一致（≈ -0.39）；Shoot 头/手较 Idle 前倾抬枪。
+3. 实机（在佣兵旁用 `SpawnZombieAt` 生成僵尸 16~20s）：Animator 状态覆盖 `Shoot / CrouchShoot / CrouchIdle / CrouchWalk / CrouchReload / Jump / Walk / Idle`；实机截图可见佣兵瞄准开火、下蹲持枪。
+4. Console 0 error / 0 exception。

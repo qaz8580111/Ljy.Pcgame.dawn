@@ -13,8 +13,6 @@ namespace Dawn.Stories.Dawn
 {
 	public static class DawnIndustrialSceneBuilder
 	{
-		private const string DustScenePath = "Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity";
-
 		private static int _carryHumanWins;
 
 		private static int _carryZombieWins;
@@ -38,13 +36,12 @@ namespace Dawn.Stories.Dawn
 		[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
 		public static void Register()
 		{
-			global::Dawn.Scene.SceneManager.RegisterProceduralScene("Dawn_Dust", (Func<GameObject, IEnumerator>)BuildMapCoroutine);
 			FpsRoomConfig.MapOption[] maps = FpsRoomConfig.Maps;
 			for (int i = 0; i < maps.Length; i++)
 			{
 				FpsRoomConfig.MapOption mapOption = maps[i];
 				string id = mapOption.sceneId;
-				if (!(id == "Dawn_Dust") && FpsRoomConfig.IsMapAvailable(id))
+				if (FpsRoomConfig.IsMapAvailable(id))
 				{
 					string path = FpsRoomConfig.GoldSrcScenePath(id);
 					global::Dawn.Scene.SceneManager.RegisterProceduralScene(id, (GameObject root) => BuildMapCoroutine(root, id, path));
@@ -52,22 +49,12 @@ namespace Dawn.Stories.Dawn
 			}
 		}
 
-		private static IEnumerator BuildMapCoroutine(GameObject root)
-		{
-			return BuildMapCoroutine(root, "Dawn_Dust", "Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity");
-		}
-
 		private static bool IsMapScenePath(string path)
 		{
-			if (path == "Assets/Stories/Dawn/Maps/Dust/Scenes/de_dust.unity")
-			{
-				return true;
-			}
 			FpsRoomConfig.MapOption[] maps = FpsRoomConfig.Maps;
 			for (int i = 0; i < maps.Length; i++)
 			{
-				FpsRoomConfig.MapOption mapOption = maps[i];
-				if (mapOption.sceneId != "Dawn_Dust" && path == FpsRoomConfig.GoldSrcScenePath(mapOption.sceneId))
+				if (path == FpsRoomConfig.GoldSrcScenePath(maps[i].sceneId))
 				{
 					return true;
 				}
@@ -131,14 +118,11 @@ namespace Dawn.Stories.Dawn
 				yield break;
 			}
 			Material mapSkybox = null;
-			if (sceneId != "Dawn_Dust")
+			UnityEngine.SceneManagement.Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+			if (UnityEngine.SceneManagement.SceneManager.SetActiveScene(sceneByPath))
 			{
-				UnityEngine.SceneManagement.Scene activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-				if (UnityEngine.SceneManagement.SceneManager.SetActiveScene(sceneByPath))
-				{
-					mapSkybox = RenderSettings.skybox;
-					UnityEngine.SceneManagement.SceneManager.SetActiveScene(activeScene);
-				}
+				mapSkybox = RenderSettings.skybox;
+				UnityEngine.SceneManagement.SceneManager.SetActiveScene(activeScene);
 			}
 			GameObject[] rootGameObjects = sceneByPath.GetRootGameObjects();
 			if (rootGameObjects.Length == 0)
@@ -180,7 +164,7 @@ namespace Dawn.Stories.Dawn
 			Debug.Log($"[DawnIndustrialSceneBuilder] \ud83d\udd0d 中心射线诊断: from={vector} " + "→ hit=" + ((hitInfo.collider != null) ? (hitInfo.collider.name + " y=" + hitInfo.point.y.ToString("0.0")) : "NOTHING (无碰撞体!)"));
 			SafeStep("NavMesh 烘焙", delegate
 			{
-				groundY = MapNavMeshBaker.Bake(root, groundY, sceneId != "Dawn_Dust", sceneId) ?? groundY;
+				groundY = MapNavMeshBaker.Bake(root, groundY, true, sceneId) ?? groundY;
 			});
 			bool roundRebuild = _carryHumanWins > 0 || _carryZombieWins > 0;
 			SafeStep("僵尸模型预热", delegate
@@ -203,38 +187,28 @@ namespace Dawn.Stories.Dawn
 			Vector3[] zombieSpawns = MapNavMeshBaker.GetMainIslandSpawnPoints(6, groundY, 7f) ?? ComputeZombieSpawns(bounds, groundY);
 			Vector3[] crateSpawns = ComputeCrateSpawns(bounds, groundY);
 			float playerYaw = 0f;
-			if (sceneId != "Dawn_Dust")
+			Transform[] componentsInChildren = root.GetComponentsInChildren<Transform>(includeInactive: true);
+			foreach (Transform transform in componentsInChildren)
 			{
-				Transform[] componentsInChildren = root.GetComponentsInChildren<Transform>(includeInactive: true);
-				foreach (Transform transform in componentsInChildren)
+				if (!(transform.parent == null) && !(transform.parent.name != "GoldSrcSpawns") && MapNavMeshBaker.TryValidateSpawnPoint(transform.position, groundY, out var valid))
 				{
-					if (!(transform.parent == null) && !(transform.parent.name != "GoldSrcSpawns") && MapNavMeshBaker.TryValidateSpawnPoint(transform.position, groundY, out var valid))
+					Vector3 vector2 = valid - transform.position;
+					if (!(vector2.x * vector2.x + vector2.z * vector2.z > 2.25f))
 					{
-						Vector3 vector2 = valid - transform.position;
-						if (!(vector2.x * vector2.x + vector2.z * vector2.z > 2.25f))
-						{
-							mercSpawns[0] = valid;
-							playerYaw = transform.eulerAngles.y;
-							break;
-						}
+						mercSpawns[0] = valid;
+						playerYaw = transform.eulerAngles.y;
+						break;
 					}
-				}
-				for (int l = 0; l < mercSpawns.Length; l++)
-				{
-					if (!MapNavMeshBaker.TryValidateSpawnPoint(mercSpawns[l], groundY, out var valid2))
-					{
-						Debug.LogError("[DawnIndustrialSceneBuilder] " + sceneId + " 无可用的主连通区出生点，取消生成玩家。");
-						yield break;
-					}
-					mercSpawns[l] = valid2;
 				}
 			}
-			else
+			for (int l = 0; l < mercSpawns.Length; l++)
 			{
-				for (int m = 0; m < mercSpawns.Length; m++)
+				if (!MapNavMeshBaker.TryValidateSpawnPoint(mercSpawns[l], groundY, out var valid2))
 				{
-					mercSpawns[m] = MapNavMeshBaker.ValidateSpawnPoint(mercSpawns[m], groundY);
+					Debug.LogError("[DawnIndustrialSceneBuilder] " + sceneId + " 无可用的主连通区出生点，取消生成玩家。");
+					yield break;
 				}
+				mercSpawns[l] = valid2;
 			}
 			bool playerCreated = false;
 			FpsPlayerController prewarmPlayer = null;

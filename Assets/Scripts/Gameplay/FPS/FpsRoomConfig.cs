@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -19,16 +19,15 @@ namespace Dawn.Gameplay.FPS
 			}
 		}
 
-		public const string DustSceneId = "Dawn_Dust";
-
 		private const int DefaultMapIndex = 0;
 
-		public static readonly MapOption[] Maps = new MapOption[4]
+		public const string FactorySceneId = "Dawn_TransportShip";
+
+		public static readonly MapOption[] Maps = new MapOption[3]
 		{
-			new MapOption("Dawn_Dust", "沙漠"),
-			new MapOption("cf_area13", "13号地区"),
-			new MapOption("cs_assault_1337", "72街仓库"),
-			new MapOption("cs_italy", "意大利小镇")
+			new MapOption("zm_assault_2014_beta", "生化仓库 2014"),
+			new MapOption("zm_italy_v3", "生化意大利 v3"),
+			new MapOption("zm_zod_dust", "ZOD 沙漠")
 		};
 
 		public static readonly string[] Modes = new string[3] { "生化Z", "终结者模式", "竞技模式" };
@@ -168,11 +167,7 @@ namespace Dawn.Gameplay.FPS
 
 		public static bool IsMapAvailable(string sceneId)
 		{
-			if (!(sceneId == "Dawn_Dust"))
-			{
-				return SceneUtility.GetBuildIndexByScenePath(GoldSrcScenePath(sceneId)) >= 0;
-			}
-			return true;
+			return SceneUtility.GetBuildIndexByScenePath(GoldSrcScenePath(sceneId)) >= 0;
 		}
 
 		public static int[] AllowedMapIndices(string mode)
@@ -236,3 +231,4 @@ namespace Dawn.Gameplay.FPS
 		}
 	}
 }
+

@@ -242,6 +242,14 @@ namespace Dawn.Gameplay.FPS
 
 		private string _animState = "";
 
+		private int _shotSerial;
+
+		private int _shotAnimSerial;
+
+		private float _shotAnimUntil;
+
+		private float _crouchHoldUntil;
+
 		private Vector3 _lastAnimPos;
 
 		private float _footstepMeter;
@@ -1747,13 +1755,59 @@ namespace Dawn.Gameplay.FPS
 			float num = Mathf.Max(vector.magnitude, b);
 			bool flag = num > 0.4f;
 			_anim.SetFloat("Walk", flag ? Mathf.Clamp01(num / 6f) : 0f);
-			string text = (flag ? "Walk" : "Idle");
-			if (text != _animState)
+			WeaponBase activeGun = ActiveGun;
+			bool reloading = activeGun != null && activeGun.IsReloading;
+			bool shooting = Time.time < _shotAnimUntil;
+			bool combatVisible = _targetVisible && _target != null;
+			if (combatVisible && (reloading || !flag))
 			{
-				_animState = text;
-				_anim.CrossFadeInFixedTime(text, 0.18f, 0);
+				_crouchHoldUntil = Time.time + 1.1f;
 			}
-			_anim.speed = (flag ? Mathf.Clamp(num / 4.5f, 0.85f, 1.6f) : 1f);
+			else if (flag)
+			{
+				_crouchHoldUntil = 0f;
+			}
+			bool crouch = Time.time < _crouchHoldUntil;
+			bool restartShot = shooting && _shotSerial != _shotAnimSerial;
+			if (restartShot)
+			{
+				_shotAnimSerial = _shotSerial;
+			}
+			string text;
+			if (shooting)
+			{
+				text = (crouch ? "CrouchShoot" : "Shoot");
+			}
+			else if (flag)
+			{
+				text = (crouch ? "CrouchWalk" : "Walk");
+			}
+			else if (reloading)
+			{
+				text = (crouch ? "CrouchReload" : "Reload");
+			}
+			else
+			{
+				text = (crouch ? "CrouchIdle" : "Idle");
+			}
+			if (!_anim.HasState(0, Animator.StringToHash(text)))
+			{
+				text = (flag ? "Walk" : "Idle");
+			}
+			if (text != _animState || restartShot)
+			{
+				float fade = ((text == "Shoot" || text == "CrouchShoot") ? 0.05f : (crouch ? 0.14f : 0.18f));
+				_animState = text;
+				_anim.CrossFadeInFixedTime(text, fade, 0);
+			}
+			if ((text == "Reload" || text == "CrouchReload") && activeGun != null)
+			{
+				_anim.speed = Mathf.Clamp(3f / Mathf.Max(0.6f, activeGun.ReloadTime), 0.8f, 2.2f);
+			}
+			else
+			{
+				_anim.speed = ((flag && !crouch && !shooting) ? Mathf.Clamp(num / 4.5f, 0.85f, 1.6f) : 1f);
+			}
 		}
 
 		private void UpdateFootsteps()
@@ -2001,6 +2055,7 @@ namespace Dawn.Gameplay.FPS
 			if (_anim != null && _anim.HasState(0, Animator.StringToHash("Jump")))
 			{
 				_anim.CrossFadeInFixedTime("Jump", 0.08f, 0);
+				_anim.speed = 2f;
 			}
 		}
 
@@ -3548,6 +3603,8 @@ namespace Dawn.Gameplay.FPS
 			}
 			activeGun.CancelReload();
 			activeGun.ConsumeShot();
+			_shotSerial++;
+			_shotAnimUntil = Time.time + 0.17f;
 			_fireCooldown = Mathf.Max(_fireCooldown, 1f / (activeGun.FireRate * (_prog?.GetFireRateMul() ?? 1f)));
 			bool flag = Time.time < _switchRewardUntil;
 			_switchRewardUntil = 0f;

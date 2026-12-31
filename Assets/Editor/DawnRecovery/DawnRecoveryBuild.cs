@@ -721,7 +721,7 @@ public static class DawnRecoveryBuild
     private static Material ResolvePrefabMaterial(MatRef r, Dictionary<string, Material> created)
     {
         if (r == null) return null;
-        Material mm;
+        Material mm = null;
         if (!string.IsNullOrEmpty(r.key) && created.TryGetValue(r.key, out mm)) return mm;
         if (!string.IsNullOrEmpty(r.create))
         {

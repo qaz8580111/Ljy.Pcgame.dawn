@@ -1,7 +1,7 @@
-# 《曙光》设计文档 —— FPS 生化模式 · 沙漠（Dust）
+# 《曙光》设计文档 —— FPS 生化模式
 
 > 第二个故事包。FPS 生化模式（参考 CF 生化 + 生化Z 融合），单人先行版。
-> 场景：沙漠（Dust）。主题：黎明前的最后一战。
+> 主题：黎明前的最后一战。地图池见 `FpsRoomConfig.Maps`（当前为三张 CS16Forge 地图）。
 
 ---
 
@@ -87,7 +87,7 @@ HUD 底部两个技能框显示 Q/F 冷却（遮罩条 + 百分比文本，就�
 
 - 拷贝含全部 `.meta`（GUID 引用链：prefab→fbx→材质→贴图不破坏）。**拷入内容 0 个 .cs 文件**，无脚本冲突处理需求。
 - **替换计划**：CF 素材为占位（版权风险，后续自制）。美术替换只需保持 Resources 路径下同名 prefab/fbx。
-- 当前地图为沙漠（Dust），由 DawnIndustrialSceneBuilder 按 Build Settings 追加加载，支持生化Z、终结者和竞技模式。
+- 当前地图池为三张 CS16Forge GoldSrc 转换地图（生化仓库 2014 / 生化意大利 v3 / ZOD 沙漠），由 DawnIndustrialSceneBuilder 按 Build Settings 以 Additive 方式追加加载，支持生化Z、终结者和竞技模式。
 
 ## 6. 已知限制与下一步路线
 
